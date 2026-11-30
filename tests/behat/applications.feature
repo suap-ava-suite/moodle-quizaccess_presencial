@@ -51,12 +51,12 @@ Feature: Find and open standalone applications
   Scenario: An applicator reads help about each delegation state
     Given I log in as "applicator1"
     And I follow "My applications" in the user menu
-    Then "Help with Delegation state" "icon" should not exist in the ".presencial-applications" "css_element"
-    When I click on "Help with Delegation state" "icon"
-    Then I should see "Current: you have an active application delegation and the availability period has started."
-    And I should see "Future: you have an application delegation, but the availability period has not started."
+    Then "Help with Delegation state" "icon" should exist in the ".presencial-applications thead" "css_element"
+    When I click on "Help with Delegation state" "icon" in the ".presencial-applications thead" "css_element"
+    Then I should see "Current: you have an active application delegation and the quiz availability period has started."
+    And I should see "Future: you have an application delegation, but the quiz availability period has not started."
     And I should see "Direct quiz management: your access comes from permission to manage the quiz and does not require an application delegation."
-    And I should see "The panel can be operated once the availability period starts."
+    And I should see "The Application panel can be operated once the quiz availability period starts."
 
   Scenario: Revocation denies a known application URL in the existing session
     Given I log in as "applicator1"

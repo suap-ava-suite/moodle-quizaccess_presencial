@@ -32,9 +32,9 @@ $string['applicationstate_current'] = 'Atual';
 $string['applicationstate_future'] = 'Futura';
 $string['applicationstate_help'] = 'Indica sua forma de acesso à aplicação do Questionário:
 
-* Atual: você possui uma Delegação de aplicação vigente e o período de disponibilidade já começou.
-* Futura: você possui uma Delegação de aplicação, mas o período de disponibilidade ainda não começou.
-* Gestão direta do Questionário: seu acesso decorre da permissão para administrar o Questionário, sem depender de uma Delegação de aplicação. O painel pode ser operado quando o período de disponibilidade começar.';
+* Atual: você possui uma Delegação de aplicação vigente e o Período de disponibilidade do Questionário já começou.
+* Futura: você possui uma Delegação de aplicação, mas o Período de disponibilidade do Questionário ainda não começou.
+* Gestão direta do Questionário: seu acesso decorre da permissão para administrar o Questionário, sem depender de uma Delegação de aplicação. O Painel do Aplicador pode ser operado quando o Período de disponibilidade do Questionário começar.';
 $string['applicationstate_teacher'] = 'Gestão direta do Questionário';
 $string['applicators'] = 'Contas elegíveis';
 $string['authorisationvalidity'] = 'Validade da autorização de tentativa';
