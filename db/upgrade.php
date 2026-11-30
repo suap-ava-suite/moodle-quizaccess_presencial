@@ -182,5 +182,36 @@ function xmldb_quizaccess_presencial_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026112601, 'quizaccess', 'presencial');
     }
+    if ($oldversion < 2026113000) {
+        // Keep the latest grant for each account, without reviving superseded grants.
+        // The newest revoked grant must also keep earlier expired grants from returning.
+        $records = $DB->get_recordset('quizaccess_presencial_delegation', null, 'quizid, userid, id DESC');
+        $latest = null;
+        try {
+            foreach ($records as $record) {
+                if ($latest && $latest->quizid == $record->quizid && $latest->userid == $record->userid) {
+                    if ($record->timerevoked) {
+                        continue;
+                    }
+                    $DB->update_record('quizaccess_presencial_delegation', (object) [
+                        'id' => $record->id,
+                        'timerevoked' => $record->timeexpired ?: $latest->timecreated,
+                    ]);
+                } else {
+                    $latest = $record;
+                }
+            }
+        } finally {
+            $records->close();
+        }
+        $table = new xmldb_table('quizaccess_presencial_delegation');
+        foreach (['timeopen', 'timeclose', 'timeexpired'] as $name) {
+            $field = new xmldb_field($name);
+            if ($dbman->field_exists($table, $field)) {
+                $dbman->drop_field($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 2026113000, 'quizaccess', 'presencial');
+    }
     return true;
 }

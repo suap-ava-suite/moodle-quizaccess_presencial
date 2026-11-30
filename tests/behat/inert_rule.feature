@@ -91,7 +91,7 @@ Feature: Manter o fluxo nativo de tentativas quando a Liberação Presencial nã
     And I press "Save and return to course"
     Then I should see "Questionário expirado renomeado"
 
-  Scenario: Professor precisa informar limites quando o Questionário não os possui
+  Scenario: Professor precisa informar a abertura quando o Questionário não a possui
     Given the following "activities" exist:
       | activity | name            | course | idnumber |
       | quiz     | Questionário 3  | C1     | quiz3    |
@@ -99,7 +99,7 @@ Feature: Manter o fluxo nativo de tentativas quando a Liberação Presencial nã
     When I set the field "Enable in-person release" to "Yes"
     And I press "Save and return to course"
     Then I should see "Set when the authorization period starts."
-    And I should see "Set when the authorization period ends."
+    And I should not see "Set when the authorization period ends."
 
   Scenario: Professor não reduz o fechamento depois de desabilitar a Liberação Presencial
     Given the following "activities" exist:

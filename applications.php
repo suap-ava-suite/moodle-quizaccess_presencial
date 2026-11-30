@@ -61,7 +61,8 @@ if (!$applications['total']) {
             format_string($application['coursename'], true, ['context' => context_course::instance($application['courseid'])]),
             format_string($application['quizname'], true, ['context' => $context]),
             userdate($application['timeopen']),
-            userdate($application['timeclose']),
+            $application['timeclose'] ? userdate($application['timeclose'])
+                : get_string('applicationnoclosing', 'quizaccess_presencial'),
             get_string('applicationstate_' . $application['state'], 'quizaccess_presencial'),
             $application['pendingcount'],
             html_writer::link(

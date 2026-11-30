@@ -32,3 +32,29 @@ Este procedimento usa uma instalação Moodle descartável, com banco e diretór
    ```
 
 A segunda fase confirma que o link anterior continua válido, mas não pode ser copiado; então regenera o convite e verifica que o anterior deixou de ser válido e o novo pode ser recuperado. O arquivo temporário é apagado quando todas as verificações passam.
+
+
+# Teste de atualização das Delegações sem datas próprias
+
+Use o mesmo procedimento de instalação descartável acima, com o commit `aeebc08`
+como versão anterior do plugin. O script exige a versão instalada `2026112602`.
+Na etapa 3, execute:
+
+```sh
+php "$PLUGIN_SOURCE/tests/upgrade/legacy_delegations.php" create "$STATE_FILE"
+```
+
+Depois de substituir o plugin e executar a atualização real do Moodle, use:
+
+```sh
+php "$PLUGIN_SOURCE/tests/upgrade/legacy_delegations.php" verify "$STATE_FILE"
+rmdir "$(dirname "$STATE_FILE")"
+```
+
+A primeira fase cria Delegações expiradas, reincluídas e revogadas, e desabilita a
+Liberação Presencial. A segunda verifica pela API pública que a atualização
+preserva a concessão mais recente não revogada de cada usuário, inclusive uma
+concessão cujo período terminou, e que reabilitar recupera a mesma equipe. Também
+confirma que concessões substituídas e revogadas permanecem encerradas, que uma
+revogação mais recente não recupera uma concessão antiga e que a tarefa de
+expiração foi removida.

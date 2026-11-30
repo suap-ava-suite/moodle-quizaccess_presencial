@@ -237,7 +237,7 @@ final class operational_queue_test extends \advanced_testcase {
         [$quiz, $student, $operator] = $this->application();
         $service = new release_request_service();
         $request = $service->ensure_pending($quiz->id, $student->id, 1);
-        $delegation = array_values(delegation_manager::list_current($quiz->id, $clock->time()))[0];
+        $delegation = array_values(delegation_manager::list_current($quiz->id))[0];
         delegation_manager::revoke($quiz->id, $delegation->id, get_admin()->id, $clock->time());
         $this->setUser($operator);
         foreach (['authorize', 'reject'] as $method) {
@@ -595,7 +595,7 @@ final class operational_queue_test extends \advanced_testcase {
         [$quiz, $student, $operator] = $this->application();
         $teacherroleid = null;
         if ($revocation !== '') {
-            $delegation = array_values(delegation_manager::list_current($quiz->id, 1_800_000_000))[0];
+            $delegation = array_values(delegation_manager::list_current($quiz->id))[0];
             delegation_manager::revoke($quiz->id, $delegation->id, get_admin()->id, 1_800_000_000);
             self::getDataGenerator()->enrol_user($operator->id, $quiz->course, 'editingteacher');
             $teacherroleid = $DB->get_field('role', 'id', ['shortname' => 'editingteacher'], MUST_EXIST);
@@ -695,7 +695,7 @@ final class operational_queue_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->mock_clock_with_frozen(1_800_000_000);
         [$quiz, $student, $teacher] = $this->application();
-        $delegation = array_values(delegation_manager::list_current($quiz->id, 1_800_000_000))[0];
+        $delegation = array_values(delegation_manager::list_current($quiz->id))[0];
         delegation_manager::revoke($quiz->id, $delegation->id, get_admin()->id, 1_800_000_000);
         self::getDataGenerator()->enrol_user($teacher->id, $quiz->course, 'editingteacher');
         $service = new release_request_service();
@@ -714,7 +714,7 @@ final class operational_queue_test extends \advanced_testcase {
         $this->resetAfterTest();
         $this->mock_clock_with_frozen(1_800_000_000);
         [$quiz, $student, $teacher] = $this->application();
-        $delegation = array_values(delegation_manager::list_current($quiz->id, 1_800_000_000))[0];
+        $delegation = array_values(delegation_manager::list_current($quiz->id))[0];
         delegation_manager::revoke($quiz->id, $delegation->id, get_admin()->id, 1_800_000_000);
         self::getDataGenerator()->enrol_user($teacher->id, $quiz->course, 'editingteacher');
         $service = new release_request_service();

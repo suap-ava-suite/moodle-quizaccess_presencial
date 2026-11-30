@@ -192,17 +192,18 @@ final class rule_test extends \advanced_testcase {
     }
 
     /**
-     * Test that both authorization period bounds are required when enabling the rule.
+     * An opening is required, while a quiz without closing permits an unbounded release period.
      */
-    public function test_validation_requires_both_authorization_period_bounds(): void {
+    public function test_validation_requires_opening_and_allows_no_closing(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
-        $quiz = $this->create_quiz();
+        $quiz = $this->create_quiz(0, 0);
 
         $errors = $this->validate_configuration($quiz, 0, 0, $quiz->timeopen, $quiz->timeclose);
 
         $this->assertArrayHasKey('presencial_timeopen', $errors);
-        $this->assertArrayHasKey('presencial_timeclose', $errors);
+        $this->assertArrayNotHasKey('presencial_timeclose', $errors);
+        $this->assertEmpty($this->validate_configuration($quiz, time() - HOURSECS, 0, 0, 0));
     }
 
     /**
@@ -415,7 +416,17 @@ final class rule_test extends \advanced_testcase {
             false,
         );
         $this->assertArrayHasKey('presencial_timeopen', $missingboundserrors);
-        $this->assertArrayHasKey('presencial_timeclose', $missingboundserrors);
+        $this->assertArrayNotHasKey('presencial_timeclose', $missingboundserrors);
+        $unboundederrors = $this->validate_configuration(
+            $quiz,
+            $start,
+            0,
+            $quiz->timeopen,
+            $quiz->timeclose,
+            false,
+            false,
+        );
+        $this->assertArrayHasKey('presencial_timeclose', $unboundederrors);
         $this->assertArrayHasKey('presencial_timeclose', $orderedperioderrors);
         $this->assertArrayHasKey('presencial_timeclose', $outsideavailabilityerrors);
 

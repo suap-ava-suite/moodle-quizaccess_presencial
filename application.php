@@ -85,7 +85,8 @@ echo $OUTPUT->heading(format_string(
 ), 2);
 echo html_writer::tag('p', get_string('applicationperiod', 'quizaccess_presencial', (object) [
     'start' => userdate($application['timeopen']),
-    'end' => userdate($application['timeclose']),
+    'end' => $application['timeclose'] ? userdate($application['timeclose'])
+        : get_string('applicationnoclosing', 'quizaccess_presencial'),
 ]));
 if (!$application['canoperate']) {
     echo html_writer::tag('p', get_string('applicationnotstarted', 'quizaccess_presencial'));

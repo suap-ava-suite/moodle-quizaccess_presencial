@@ -26,6 +26,6 @@ defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'quizaccess_presencial';
 $plugin->release = '0.6.1';
-$plugin->version = 2026112602;
+$plugin->version = 2026113000;
 $plugin->requires = 2024100700;
 $plugin->maturity = MATURITY_ALPHA;

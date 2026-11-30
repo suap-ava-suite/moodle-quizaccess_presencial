@@ -45,12 +45,37 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     And I follow "Open application"
     Then I should see "There are no actionable requests."
 
-  Scenario: Um novo Período de Autorização futuro exige novas Delegações
+  Scenario: Adiar o período preserva a equipe e apresenta a aplicação futura
     Given application account "applicator1" is delegated to the quizzes in course "C1"
     And I log in as "applicator1"
     When the in-person release rule for "Quiz 1" becomes "future"
+    And I follow "My applications" in the user menu
+    Then I should see "Future" in the ".presencial-applications" "css_element"
+    When I follow "Open application"
+    Then I should see "The authorization period has not started"
+
+  @javascript @delegation_reopening
+  Scenario: Reabrir recupera a mesma equipe sem nova inclusão
+    Given application account "applicator1" is delegated to the quizzes in course "C1"
+    And I log in as "applicator1"
+    And I follow "My applications" in the user menu
+    And I follow "Open application"
+    When the in-person release rule for "Quiz 1" becomes "ended"
     Then accessing the application panel for "Quiz 1" should be denied
     And I should not see "My applications"
+    When the in-person release rule for "Quiz 1" becomes "reopened"
+    And I log out
+    And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    And I press "Attempt quiz"
+    Then I should see "Your release request is pending"
+    When I log out
+    And I log in as "applicator1"
+    And I follow "My applications" in the user menu
+    And I follow "Open application"
+    Then I should see "Student One" in the ".presencial-queue" "css_element"
+    When I click on "Authorize" "button" in the "Student One" "table_row"
+    Then I should see "Authorized" in the "Student One" "table_row"
+    And academic access to "Quiz 1" should still require enrolment
 
   @javascript
   Scenario: Desabilitar encerra a Solicitação pendente definitivamente

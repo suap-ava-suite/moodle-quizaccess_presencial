@@ -59,13 +59,10 @@ class provider implements
             [
                 'quizid' => 'privacy:metadata:delegation:quizid',
                 'userid' => 'privacy:metadata:delegation:userid',
-                'timeopen' => 'privacy:metadata:delegation:timeopen',
-                'timeclose' => 'privacy:metadata:delegation:timeclose',
                 'origin' => 'privacy:metadata:delegation:origin',
                 'timecreated' => 'privacy:metadata:delegation:timecreated',
                 'timemodified' => 'privacy:metadata:delegation:timemodified',
                 'timerevoked' => 'privacy:metadata:delegation:timerevoked',
-                'timeexpired' => 'privacy:metadata:delegation:timeexpired',
                 'revokedby' => 'privacy:metadata:delegation:revokedby',
             ],
             'privacy:metadata:delegation',
@@ -215,13 +212,10 @@ class provider implements
                         (object) [
                             'quizid' => $record->quizid,
                             'userid' => $record->userid,
-                            'timeopen' => transform::datetime($record->timeopen),
-                            'timeclose' => transform::datetime($record->timeclose),
                             'origin' => $record->origin,
                             'timecreated' => transform::datetime($record->timecreated),
                             'timemodified' => transform::datetime($record->timemodified),
                             'timerevoked' => $record->timerevoked ? transform::datetime($record->timerevoked) : null,
-                            'timeexpired' => $record->timeexpired ? transform::datetime($record->timeexpired) : null,
                             'revokedby' => $record->revokedby,
                         ],
                     );
@@ -239,7 +233,7 @@ class provider implements
                     'generation' => (int) $record->generation,
                     'timecreated' => transform::datetime($record->timecreated),
                     'timemodified' => transform::datetime($record->timemodified),
-                    'timeexpires' => transform::datetime($record->timeexpires),
+                    'timeexpires' => $record->timeexpires ? transform::datetime($record->timeexpires) : null,
                 ];
                 writer::with_context($context)->export_data(
                     [get_string('pluginname', 'quizaccess_presencial')],

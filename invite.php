@@ -82,7 +82,8 @@ $table->data = [
     [get_string('invitationquiz', 'quizaccess_presencial'), $details['quiz']],
     [
         get_string('invitationperiod', 'quizaccess_presencial'),
-        userdate($details['timeopen']) . ' - ' . userdate($details['timeclose']),
+        userdate($details['timeopen']) . ' - ' . ($details['timeclose']
+            ? userdate($details['timeclose']) : get_string('applicationnoclosing', 'quizaccess_presencial')),
     ],
     [get_string('invitationteacher', 'quizaccess_presencial'), $details['teacher']],
 ];
