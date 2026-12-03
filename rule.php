@@ -279,10 +279,11 @@ class quizaccess_presencial extends access_rule_base {
 
         $existing = $DB->get_record('quizaccess_presencial', ['quizid' => $quiz->id]) ?: null;
         $previousend = (int) ($existing->timeclose ?? 0);
-        delegation_manager::synchronize_configuration((int) $quiz->id);
         if (
-            $existing && (!$existing->enabled || (int) $existing->timeclose <=
-                \core\di::get(\core\clock::class)->time())
+            $existing && (!$existing->enabled || authorization_period::has_ended(
+                $existing,
+                \core\di::get(\core\clock::class)->time(),
+            ))
         ) {
             (new release_request_service())->expire_for_quiz((int) $quiz->id);
         }

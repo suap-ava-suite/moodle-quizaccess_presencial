@@ -182,5 +182,50 @@ function xmldb_quizaccess_presencial_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026112601, 'quizaccess', 'presencial');
     }
+    if ($oldversion < 2026113000) {
+        // Keep the latest grant without restoring expired access from a replaced legacy period.
+        // Revoked and superseded grants must also remain closed.
+        $records = $DB->get_recordset_sql(
+            'SELECT d.*, p.timeopen AS currenttimeopen, p.timeclose AS currenttimeclose
+               FROM {quizaccess_presencial_delegation} d
+          LEFT JOIN {quizaccess_presencial} p ON p.quizid = d.quizid
+           ORDER BY d.quizid, d.userid, d.id DESC',
+        );
+        $latest = null;
+        $now = time();
+        try {
+            foreach ($records as $record) {
+                if (!$latest || $latest->quizid != $record->quizid || $latest->userid != $record->userid) {
+                    $latest = $record;
+                    if (
+                        empty($record->timeexpired) ||
+                        !isset($record->timeopen, $record->timeclose, $record->currenttimeopen, $record->currenttimeclose) ||
+                        ((int) $record->timeopen === (int) $record->currenttimeopen &&
+                            (int) $record->timeclose === (int) $record->currenttimeclose)
+                    ) {
+                        continue;
+                    }
+                }
+                if ($record->timerevoked) {
+                    continue;
+                }
+                $DB->update_record('quizaccess_presencial_delegation', (object) [
+                    'id' => $record->id,
+                    'timerevoked' => ($record->timeexpired ?? 0) ?:
+                        ($latest->timecreated ?: (($record->timeclose ?? 0) ?: $now)),
+                ]);
+            }
+        } finally {
+            $records->close();
+        }
+        $table = new xmldb_table('quizaccess_presencial_delegation');
+        foreach (['timeopen', 'timeclose', 'timeexpired'] as $name) {
+            $field = new xmldb_field($name);
+            if ($dbman->field_exists($table, $field)) {
+                $dbman->drop_field($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 2026113000, 'quizaccess', 'presencial');
+    }
     return true;
 }

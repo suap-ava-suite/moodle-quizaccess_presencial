@@ -363,7 +363,7 @@ final class invitation {
 
         $records = $DB->get_recordset_select(
             'quizaccess_presencial_invite',
-            'state = :state AND timeexpires <= :now',
+            'state = :state AND timeexpires > 0 AND timeexpires <= :now',
             ['state' => 'active', 'now' => \core\di::get(\core\clock::class)->time()],
             '',
             'id,quizid'
@@ -408,13 +408,11 @@ final class invitation {
             self::end_invitation($cm, $record, 'disabled');
             return;
         }
-        $expiry = min((int) $record->timeexpires, (int) $configuration->timeclose);
-        if ($previousend > 0) {
-            $expiry = min($expiry, $previousend);
-        }
+        $expiry = authorization_period::limit_deadline((int) $record->timeexpires, (int) $configuration->timeclose);
+        $expiry = authorization_period::limit_deadline($expiry, $previousend);
         $changed = $expiry !== (int) $record->timeexpires;
         $record->timeexpires = $expiry;
-        if ($expiry <= $now) {
+        if ($expiry && $expiry <= $now) {
             self::end_invitation($cm, $record, 'expired');
         } else if ($changed) {
             $record->timemodified = \core\di::get(\core\clock::class)->time();
@@ -453,7 +451,7 @@ final class invitation {
     }
 
     /**
-     * Determine whether a finite valid configuration can issue a new invitation.
+     * Determine whether a valid configuration can issue a new invitation.
      * @param \stdClass $cm Course module.
      * @param \stdClass|null $configuration Configuration.
      * @param int|null $now Time used for validation.
@@ -466,7 +464,7 @@ final class invitation {
 
         if (
             !$configuration || !$configuration->enabled
-                || $configuration->timeclose <= $now
+                || authorization_period::has_ended($configuration, $now)
         ) {
             return false;
         }
@@ -501,7 +499,7 @@ final class invitation {
     ): bool {
         $now ??= \core\di::get(\core\clock::class)->time();
         return $record && $record->state === 'active' && self::can_issue($cm, $configuration, $now)
-            && $record->timeexpires > $now
+            && (!$record->timeexpires || $record->timeexpires > $now)
             && preg_match('/\Ai1_[0-9a-f]{64}\z/', $token)
             && hash_equals($record->tokenhash, self::derive($token));
     }

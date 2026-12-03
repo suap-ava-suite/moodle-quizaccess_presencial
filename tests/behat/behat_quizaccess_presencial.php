@@ -1018,7 +1018,7 @@ class behat_quizaccess_presencial extends behat_base {
      *
      * @When the in-person release rule for :quizname becomes :state
      * @param string $quizname Quiz name.
-     * @param string $state Disabled, enabled, future or ended.
+     * @param string $state Disabled, enabled, future, ended or reopened.
      */
     public function change_release_configuration(string $quizname, string $state): void {
         global $CFG, $DB, $USER;
@@ -1035,6 +1035,9 @@ class behat_quizaccess_presencial extends behat_base {
             if ($state === 'future') {
                 $quiz->presencial_timeopen = $now + HOURSECS;
                 $quiz->presencial_timeclose = $now + 2 * HOURSECS;
+            } else if ($state === 'reopened') {
+                $quiz->presencial_timeopen = $now - HOURSECS;
+                $quiz->presencial_timeclose = $now + HOURSECS;
             } else if ($state === 'ended') {
                 $quiz->presencial_timeopen = $now - HOURSECS;
                 $quiz->presencial_timeclose = $now - 1;

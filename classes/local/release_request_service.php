@@ -77,7 +77,7 @@ final class release_request_service {
             throw new \moodle_exception('ruleisdisabled', 'quizaccess_presencial');
         }
 
-        if ((int) $configuration->timeclose <= $now) {
+        if (authorization_period::has_ended($configuration, $now)) {
             $this->expire_for_quiz($quizid);
             $tx->allow_commit();
             throw new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
@@ -138,7 +138,7 @@ final class release_request_service {
             'state' => release_request::STATE_PENDING,
             'active' => 1,
             'timecreated' => $now,
-            'expiresat' => min($now + $validity * MINSECS, (int) $configuration->timeclose),
+            'expiresat' => authorization_period::limit_deadline($now + $validity * MINSECS, (int) $configuration->timeclose),
             'timemodified' => $now,
         ]);
         $createdid = (int) $id;
@@ -271,7 +271,7 @@ final class release_request_service {
                 return new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
             if (!authorization_period::is_active($configuration ?: null, $now)) {
-                if (!$configuration || !$configuration->enabled || (int) $configuration->timeclose <= $now) {
+                if (!$configuration || !$configuration->enabled || authorization_period::has_ended($configuration, $now)) {
                     $this->expire_for_quiz($existing->quizid);
                 }
                 return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
@@ -299,7 +299,10 @@ final class release_request_service {
             }
             if ($state === release_request::STATE_AUTHORIZED) {
                 $validity = (int) get_config('quizaccess_presencial', 'authorisationvalidity');
-                $record->expiresat = min($now + ($validity > 0 ? $validity : 5) * MINSECS, (int) $configuration->timeclose);
+                $record->expiresat = authorization_period::limit_deadline(
+                    $now + ($validity > 0 ? $validity : 5) * MINSECS,
+                    (int) $configuration->timeclose,
+                );
             }
             $record->rejectionreason = $reason;
             $this->transition($record, $state, $now);
@@ -384,7 +387,7 @@ final class release_request_service {
             ) {
                 return null;
             }
-            if ((int) $record->expiresat <= $now || (int) $configuration->timeclose <= $now) {
+            if ((int) $record->expiresat <= $now || authorization_period::has_ended($configuration, $now)) {
                 $this->transition($record, release_request::STATE_EXPIRED, $now);
                 $this->trigger_expired($request->id);
                 return null;
@@ -429,7 +432,7 @@ final class release_request_service {
         return quiz_lock::execute($quizid, function () use ($quizid, $userid, $attemptnumber, $DB): bool {
             $now = $this->clock->time();
             $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]);
-            if (!$configuration || !$configuration->enabled || (int) $configuration->timeclose <= $now) {
+            if (!$configuration || !$configuration->enabled || authorization_period::has_ended($configuration, $now)) {
                 $this->expire_for_quiz($quizid);
                 return false;
             }
@@ -515,7 +518,7 @@ final class release_request_service {
               JOIN {quizaccess_presencial} p ON p.quizid = r.quizid
              WHERE r.active = 1 AND (
                  (r.state {$statesql} AND r.expiresat <= :now)
-                 OR (r.state <> :starting AND (p.enabled = 0 OR p.timeclose <= :periodend))
+                 OR (r.state <> :starting AND (p.enabled = 0 OR (p.timeclose > 0 AND p.timeclose <= :periodend)))
              )",
             array_merge($stateparams, [
                 'now' => $now, 'starting' => release_request::STATE_STARTING, 'periodend' => $now,
@@ -658,7 +661,8 @@ final class release_request_service {
                 $configuration = $record
                     ? $DB->get_record('quizaccess_presencial', ['quizid' => $record->quizid]) : false;
                 $now = $this->clock->time();
-                $force = $force || !$configuration || !$configuration->enabled || (int) $configuration->timeclose <= $now;
+                $force = $force || !$configuration || !$configuration->enabled ||
+                    authorization_period::has_ended($configuration, $now);
                 if ($record && $record->state === release_request::STATE_STARTING) {
                     // An abandoned claim still expires by its own lease, even after disablement.
                     $force = false;

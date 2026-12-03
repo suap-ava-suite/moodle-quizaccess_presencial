@@ -17,7 +17,7 @@
 namespace quizaccess_presencial\local;
 
 /**
- * Validates the finite period in which in-person releases can be granted.
+ * Validates the configured period in which in-person releases can be granted.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
@@ -30,11 +30,11 @@ final class authorization_period {
      * @param \stdClass $previous Previous configuration.
      * @param \stdClass $current Proposed configuration.
      * @param int $now Current timestamp.
-     * @return bool Whether the transition must start with a new application team.
+     * @return bool Whether the transition ends the previous requests and invitation.
      */
     public static function starts_new_period(\stdClass $previous, \stdClass $current, int $now): bool {
         return (int) $previous->timeopen !== (int) $current->timeopen &&
-            ((int) $current->timeopen > $now || (int) $previous->timeclose <= $now);
+            ((int) $current->timeopen > $now || self::has_ended($previous, $now));
     }
 
     /**
@@ -46,7 +46,33 @@ final class authorization_period {
      */
     public static function is_active(?\stdClass $configuration, int $now): bool {
         return $configuration && !empty($configuration->enabled) &&
-            (int) $configuration->timeopen <= $now && (int) $configuration->timeclose > $now;
+            (int) $configuration->timeopen <= $now &&
+            !self::has_ended($configuration, $now);
+    }
+
+    /**
+     * Whether a configured closing exists and has been reached.
+     *
+     * @param \stdClass|null $configuration Current configuration.
+     * @param int $now Current timestamp.
+     * @return bool Whether the period has ended.
+     */
+    public static function has_ended(?\stdClass $configuration, int $now): bool {
+        return $configuration && (int) $configuration->timeclose > 0 && (int) $configuration->timeclose <= $now;
+    }
+
+    /**
+     * Choose the earlier finite deadline, treating zero as the absence of a bound.
+     *
+     * @param int $deadline Existing deadline, or zero for none.
+     * @param int $end Configured upper bound, or zero for none.
+     * @return int Limited deadline, or zero if neither bound exists.
+     */
+    public static function limit_deadline(int $deadline, int $end): int {
+        if (!$deadline) {
+            return $end;
+        }
+        return $end ? min($deadline, $end) : $deadline;
     }
 
     /**
@@ -78,19 +104,16 @@ final class authorization_period {
         if (!$start) {
             $errors['presencial_timeopen'] = 'authorizationperiodstartrequired';
         }
-        if (!$end) {
-            $errors['presencial_timeclose'] = 'authorizationperiodendrequired';
-        }
         if ($errors) {
             return $errors;
         }
-        if ($end <= $start) {
+        if ($end && $end <= $start) {
             $errors['presencial_timeclose'] = 'authorizationperiodordered';
         }
-        if ($requirefuture && $end <= $now) {
+        if ($requirefuture && $end && $end <= $now) {
             $errors['presencial_timeclose'] = 'authorizationperiodfuture';
         }
-        if (($quizstart && $start < $quizstart) || ($quizend && $end > $quizend)) {
+        if (($quizstart && $start < $quizstart) || ($quizend && (!$end || $end > $quizend))) {
             $errors['presencial_timeclose'] = 'authorizationperiodavailability';
         }
         return $errors;

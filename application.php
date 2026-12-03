@@ -25,6 +25,7 @@
 use quizaccess_presencial\local\applications;
 use quizaccess_presencial\local\operational_queue;
 use quizaccess_presencial\local\release_request_service;
+use quizaccess_presencial\output\authorization_period;
 
 require_once(__DIR__ . '/../../../../config.php');
 
@@ -85,7 +86,7 @@ echo $OUTPUT->heading(format_string(
 ), 2);
 echo html_writer::tag('p', get_string('applicationperiod', 'quizaccess_presencial', (object) [
     'start' => userdate($application['timeopen']),
-    'end' => userdate($application['timeclose']),
+    'end' => authorization_period::format_closing((int) $application['timeclose']),
 ]));
 if (!$application['canoperate']) {
     echo html_writer::tag('p', get_string('applicationnotstarted', 'quizaccess_presencial'));

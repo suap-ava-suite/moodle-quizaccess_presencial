@@ -14,28 +14,23 @@
 // You should have received a copy of the GNU General Public License
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
-namespace quizaccess_presencial\task;
+namespace quizaccess_presencial\output;
 
 /**
- * Materialize expired delegations without duplicating transition events.
+ * Shared presentation of the authorization period.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-final class expire_delegations extends \core\task\scheduled_task {
+final class authorization_period {
     /**
-     * Get the translated task name.
-     * @return string Task name.
+     * Format a closing date or the absence of a closing bound.
+     *
+     * @param int $timeclose Closing timestamp, or zero for no closing.
+     * @return string Localized closing date or label.
      */
-    public function get_name(): string {
-        return get_string('taskexpiredelegations', 'quizaccess_presencial');
-    }
-
-    /**
-     * Expire due delegations under their quiz locks.
-     */
-    public function execute(): void {
-        \quizaccess_presencial\local\delegation_manager::expire_due();
+    public static function format_closing(int $timeclose): string {
+        return $timeclose ? userdate($timeclose) : get_string('applicationnoclosing', 'quizaccess_presencial');
     }
 }

@@ -79,7 +79,7 @@ final class delegation_manager_test extends \advanced_testcase {
 
         $this->assertSame((int)$first[$user->id]->id, (int)$second[$user->id]->id);
         $this->assertSame((int)$first[$user->id]->timecreated, (int)$second[$user->id]->timecreated);
-        $this->assertCount(1, delegation_manager::list_current($quiz->id, $now + 60));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertSame('idempotent', $sink->get_events()[0]->get_data()['other']['action']);
         $this->assertInstanceOf(\quizaccess_presencial\event\delegation_idempotent::class, $sink->get_events()[0]);
         $this->assertSame('r', $sink->get_events()[0]->get_data()['crud']);
@@ -111,7 +111,7 @@ final class delegation_manager_test extends \advanced_testcase {
 
         $this->assertNotSame((int)$created[$user->id]->id, (int)$reincluded[$user->id]->id);
         $this->assertCount(2, $sink->get_events());
-        $this->assertCount(1, delegation_manager::list_current($quiz->id, $now + 120));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertSame('revoked', $sink->get_events()[0]->get_data()['other']['action']);
         $this->assertSame('created', $sink->get_events()[1]->get_data()['other']['action']);
         $this->assertInstanceOf(\quizaccess_presencial\event\delegation_updated::class, $sink->get_events()[0]);
@@ -158,9 +158,9 @@ final class delegation_manager_test extends \advanced_testcase {
     }
 
     /**
-     * A new authorization period does not revive a delegation from the previous period.
+     * Changing the authorization period preserves the delegation and inclusion stays idempotent.
      */
-    public function test_new_period_requires_a_new_delegation(): void {
+    public function test_new_period_preserves_the_same_delegation(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $quiz = $this->create_configured_quiz();
@@ -173,11 +173,11 @@ final class delegation_manager_test extends \advanced_testcase {
         $quiz->presencial_timeclose = $now + (2 * HOURSECS);
         \quizaccess_presencial::save_settings($quiz);
 
-        $this->assertEmpty(delegation_manager::list_current($quiz->id, $now));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $second = delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id, 'direct', $now);
 
-        $this->assertNotSame((int)$first[$user->id]->id, (int)$second[$user->id]->id);
-        $current = delegation_manager::list_current($quiz->id, $now);
+        $this->assertSame((int)$first[$user->id]->id, (int)$second[$user->id]->id);
+        $current = delegation_manager::list_current($quiz->id);
         $this->assertCount(1, $current);
         $this->assertSame((int)$second[$user->id]->id, (int)reset($current)->id);
     }

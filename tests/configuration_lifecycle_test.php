@@ -19,6 +19,7 @@ namespace quizaccess_presencial;
 use quizaccess_presencial\local\applications;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\invitation;
+use quizaccess_presencial\local\operational_queue;
 use quizaccess_presencial\local\release_request;
 use quizaccess_presencial\local\release_request_service;
 
@@ -30,6 +31,7 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 #[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(delegation_manager::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(release_request_service::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(operational_queue::class)]
 /**
  * Configuration transitions through the public Moodle integration boundaries.
  *
@@ -39,10 +41,233 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
  * @covers     \quizaccess_presencial
  * @covers     \quizaccess_presencial\local\delegation_manager
  * @covers     \quizaccess_presencial\local\release_request_service
+ * @covers     \quizaccess_presencial\local\operational_queue
  */
 final class configuration_lifecycle_test extends \advanced_testcase {
     /**
-     * A shortened period preserves access until the new end and never extends an old grant.
+     * A period without closing permits decisions and attempts while administrative deadlines still apply.
+     */
+    public function test_period_without_closing_remains_operational(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        $quiz = $this->create_quiz();
+        $quiz->presencial_timeclose = 0;
+        \quizaccess_presencial::save_settings($quiz);
+        $student = self::getDataGenerator()->create_user();
+        self::getDataGenerator()->enrol_user($student->id, $quiz->course, 'student');
+        $applicator = self::getDataGenerator()->create_user();
+        delegation_manager::include_users($quiz->id, [$applicator->id], $GLOBALS['USER']->id);
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->assertSame(1_800_000_900, $request->expiresat);
+        $this->assertSame(release_request::STATE_PENDING, $service->read_status($request->id, $student->id)->state);
+        // Saving the unbounded period again must not retire a pending request.
+        \quizaccess_presencial::save_settings($quiz);
+        $this->setUser($applicator);
+        $authorized = $service->authorize($request->id);
+        $this->assertSame(1_800_000_300, $authorized->expiresat);
+        $this->assertSame(0, $service->expire_due());
+        $this->assertSame(release_request::STATE_AUTHORIZED, $service->read_status($request->id, $student->id)->state);
+        $this->setUser($student);
+        $attempt = $service->start_authorized_attempt($request->id);
+        $this->assertNotNull($attempt);
+        $this->assertSame(release_request::STATE_CONSUMED, $service->get($request->id)->state);
+        $this->setAdminUser();
+        $other = self::getDataGenerator()->create_user();
+        $pending = $service->ensure_pending($quiz->id, $other->id, 1);
+        $clock->bump(900);
+        $this->assertSame(1, $service->expire_due());
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($pending->id)->state);
+        $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $applicator->id));
+    }
+
+    /**
+     * A link without closing stays valid until a finite closing ends it irreversibly.
+     */
+    public function test_unbounded_invitation_survives_cron_and_ends_at_a_later_closing(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        $quiz = $this->create_quiz();
+        $quiz->presencial_timeclose = 0;
+        \quizaccess_presencial::save_settings($quiz);
+        $issued = invitation::generate($quiz->cmid, 0);
+        $clock->bump(DAYSECS);
+        (new \quizaccess_presencial\task\expire_invitations())->execute();
+        $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
+        $user = self::getDataGenerator()->create_user();
+        $this->setUser($user);
+        $accepted = invitation::accept($quiz->cmid, $issued['token']);
+        $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
+        $this->setAdminUser();
+        // Correcting an ongoing opening must preserve the unbounded link.
+        $quiz->presencial_timeopen -= HOURSECS;
+        \quizaccess_presencial::save_settings($quiz);
+        $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
+        $quiz->presencial_timeclose = $clock->time() + 120;
+        \quizaccess_presencial::save_settings($quiz);
+        $clock->bump(120);
+        $quiz->presencial_timeclose = 0;
+        \quizaccess_presencial::save_settings($quiz);
+        $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
+        $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
+        $current = delegation_manager::list_current($quiz->id);
+        $this->assertEquals($accepted['delegation']->id, reset($current)->id);
+    }
+
+    /**
+     * Date changes preserve direct and accepted grants, while panel access follows the current period.
+     *
+     * @dataProvider period_changes
+     * @param int $elapsed Seconds since the initial grant.
+     * @param int $start New opening relative to the initial clock.
+     * @param int $end New closing relative to the initial clock, or zero for no closing.
+     * @param bool $visible Whether the application can be discovered.
+     * @param bool $canoperate Whether the applicator can operate immediately.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('period_changes')]
+    public function test_date_changes_preserve_the_team_and_update_panel_access(
+        int $elapsed,
+        int $start,
+        int $end,
+        bool $visible,
+        bool $canoperate,
+    ): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        $quiz = $this->create_quiz();
+        $direct = self::getDataGenerator()->create_user();
+        $invited = self::getDataGenerator()->create_user();
+        $revoked = self::getDataGenerator()->create_user();
+        $included = delegation_manager::include_users($quiz->id, [$direct->id, $revoked->id], $GLOBALS['USER']->id);
+        delegation_manager::revoke($quiz->id, $included[$revoked->id]->id, $GLOBALS['USER']->id);
+        $issued = invitation::generate($quiz->cmid, 0);
+        $this->setUser($invited);
+        $accepted = invitation::accept($quiz->cmid, $issued['token']);
+        $this->setAdminUser();
+        $clock->bump($elapsed);
+        $quiz->presencial_timeopen = 1_800_000_000 + $start;
+        $quiz->presencial_timeclose = $end ? 1_800_000_000 + $end : 0;
+        \quizaccess_presencial::save_settings($quiz);
+        $team = array_column(delegation_manager::list_current($quiz->id), null, 'userid');
+        $this->assertCount(2, $team);
+        $this->assertEquals($included[$direct->id], $team[$direct->id]);
+        $this->assertEquals($accepted['delegation'], $team[$invited->id]);
+        $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $revoked->id));
+        foreach ([$direct, $invited] as $user) {
+            $this->assertSame($canoperate, delegation_manager::is_active_applicator($quiz->id, $user->id));
+            $this->setUser($user);
+            $this->assertSame($visible, applications::has_delegations());
+            $this->assertSame($visible ? 1 : 0, applications::get_page()['total']);
+            if ($visible) {
+                $application = applications::get_application($quiz->cmid);
+                $this->assertSame($canoperate, $application['canoperate']);
+                $this->assertEquals($quiz->presencial_timeopen, $application['timeopen']);
+                $this->assertEquals($quiz->presencial_timeclose, $application['timeclose']);
+            } else {
+                $this->assert_refused(fn() => applications::get_application($quiz->cmid), 'applicationaccessdenied');
+            }
+        }
+    }
+
+    /**
+     * Date changes relative to the initial frozen clock.
+     * @return array Transitions and expected visibility and authority.
+     */
+    public static function period_changes(): array {
+        return [
+            'postponed opening' => [0, 600, 3600, true, false],
+            'earlier opening' => [0, -2000, 3600, true, true],
+            'extended closing' => [0, -1000, 7200, true, true],
+            'shortened closing' => [0, -1000, 120, true, true],
+            'immediate closing' => [0, -1000, -1, false, false],
+            'reopened after closing' => [3600, -1000, 7200, true, true],
+            'new future application after closing' => [3600, 4200, 7200, true, false],
+            'removed closing' => [3600, -1000, 0, true, true],
+        ];
+    }
+
+    /**
+     * Closing immediately denies access to student data even before scheduled expiration runs.
+     */
+    public function test_closing_denies_access_to_the_operational_queue(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        $quiz = $this->create_quiz();
+        $quiz->presencial_timeclose = $clock->time() + 120;
+        \quizaccess_presencial::save_settings($quiz);
+        $student = self::getDataGenerator()->create_user();
+        $applicator = self::getDataGenerator()->create_user();
+        delegation_manager::include_users($quiz->id, [$applicator->id], $GLOBALS['USER']->id);
+        $request = (new release_request_service())->ensure_pending($quiz->id, $student->id, 1);
+        $this->setUser($applicator);
+        $queue = operational_queue::get_page($quiz->cmid);
+        $this->assertSame(1, $queue['total']);
+        $this->assertSame($request->id, $queue['items'][0]['id']);
+        $clock->bump(120);
+        $this->assert_refused(fn() => operational_queue::get_page($quiz->cmid), 'applicationaccessdenied');
+    }
+
+    /**
+     * Direct inclusion stays idempotent while disabled, ended or not yet configured.
+     *
+     * @dataProvider inclusion_states
+     * @param bool|null $enabled Whether the rule is enabled, or null before first configuration.
+     * @param bool $ended Whether the configured period has ended.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('inclusion_states')]
+    public function test_direct_inclusion_is_available_at_any_time(?bool $enabled, bool $ended): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        if ($enabled === null) {
+            $course = self::getDataGenerator()->create_course();
+            $quiz = self::getDataGenerator()->create_module('quiz', ['course' => $course->id]);
+            $quiz->coursemodule = $quiz->cmid;
+        } else {
+            $quiz = $this->create_quiz();
+            $quiz->presencial_enabled = (int) $enabled;
+            \quizaccess_presencial::save_settings($quiz);
+        }
+        if ($ended) {
+            $clock->bump(3600);
+        }
+        $user = self::getDataGenerator()->create_user();
+        $actorid = $GLOBALS['USER']->id;
+        $first = delegation_manager::include_users($quiz->id, [$user->id], $actorid);
+        $this->assertEquals($first, delegation_manager::include_users($quiz->id, [$user->id], $actorid));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
+        $this->assertSame($enabled === true && !$ended, delegation_manager::is_active_applicator($quiz->id, $user->id));
+        $quiz->presencial_enabled = 1;
+        $quiz->presencial_timeopen = $clock->time() - HOURSECS;
+        $quiz->presencial_timeclose = $clock->time() + HOURSECS;
+        \quizaccess_presencial::save_settings($quiz);
+        $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
+        delegation_manager::revoke($quiz->id, $first[$user->id]->id, $actorid);
+        $replacement = delegation_manager::include_users($quiz->id, [$user->id], $actorid);
+        $this->assertNotEquals($first[$user->id]->id, $replacement[$user->id]->id);
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
+    }
+
+    /**
+     * Supply direct inclusion outside the current configured period.
+     * @return array Configuration and elapsed-period states.
+     */
+    public static function inclusion_states(): array {
+        return [
+            'current' => [true, false],
+            'disabled' => [false, false],
+            'ended' => [true, true],
+            'disabled and ended' => [false, true],
+            'before first configuration' => [null, false],
+        ];
+    }
+
+    /**
+     * A shortened period suspends access at its end and reopening restores the same grant.
      */
     public function test_shortening_preserves_access_until_the_new_end(): void {
         $this->resetAfterTest();
@@ -64,13 +289,15 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $quiz->presencial_timeclose = 1_800_003_600;
         \quizaccess_presencial::save_settings($quiz);
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+        $current = delegation_manager::list_current($quiz->id);
+        $this->assertEquals($original[$user->id]->id, reset($current)->id);
         $this->setUser($user);
-        $this->assertFalse(applications::has_delegations());
+        $this->assertTrue(applications::has_delegations());
+        $this->assertTrue(applications::get_application($quiz->cmid)['canoperate']);
     }
 
     /**
-     * Disablement suspends valid current or future delegations and never restores a revoked one.
+     * Disablement preserves every non-revoked delegation, including after the period ends.
      *
      * @dataProvider delegation_states
      * @param bool $future Whether the period has not started.
@@ -78,7 +305,7 @@ final class configuration_lifecycle_test extends \advanced_testcase {
      * @param bool $elapsed Whether its deadline passes while disabled.
      */
     #[\PHPUnit\Framework\Attributes\DataProvider('delegation_states')]
-    public function test_reenable_recovers_only_valid_delegations(bool $future, bool $revoked, bool $elapsed): void {
+    public function test_reenable_preserves_every_non_revoked_delegation(bool $future, bool $revoked, bool $elapsed): void {
         $this->resetAfterTest();
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
@@ -96,7 +323,7 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $sink = $this->redirectEvents();
         $quiz->presencial_enabled = 0;
         \quizaccess_presencial::save_settings($quiz);
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+        $this->assertCount($revoked ? 0 : 1, delegation_manager::list_current($quiz->id));
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->setUser($user);
         $this->assertFalse(applications::has_delegations());
@@ -109,8 +336,8 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         \quizaccess_presencial::save_settings($quiz);
         $current = delegation_manager::list_current($quiz->id);
         $valid = !$revoked && !$elapsed;
-        $this->assertCount($valid ? 1 : 0, $current);
-        if ($valid) {
+        $this->assertCount($revoked ? 0 : 1, $current);
+        if (!$revoked) {
             $this->assertEquals($id, reset($current)->id);
         }
         $this->setUser($user);
@@ -119,7 +346,15 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $suspended = $this->delegation_events($sink->get_events(), 'suspended');
         $resumed = $this->delegation_events($sink->get_events(), 'resumed');
         $this->assertCount($revoked ? 0 : 1, $suspended);
-        $this->assertCount($valid ? 1 : 0, $resumed);
+        $this->assertCount($revoked ? 0 : 1, $resumed);
+        if ($elapsed && !$revoked) {
+            $this->setAdminUser();
+            $quiz->presencial_timeclose = $clock->time() + HOURSECS;
+            \quizaccess_presencial::save_settings($quiz);
+            $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
+            $this->setUser($user);
+            $this->assertTrue(applications::has_delegations());
+        }
     }
 
     /**
@@ -140,9 +375,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
     }
 
     /**
-     * New periods retire the old team and link, even if the old dates are restored.
+     * New future periods preserve the team while ending previous requests and the invitation.
      */
-    public function test_new_future_period_requires_new_delegations_and_invitation(): void {
+    public function test_new_future_period_preserves_delegations_but_ends_previous_releases(): void {
         $this->resetAfterTest();
         $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
@@ -157,50 +392,35 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $request = $service->ensure_pending($quiz->id, $student->id, 1);
         $quiz->presencial_timeopen = 1_800_000_600;
         \quizaccess_presencial::save_settings($quiz);
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
         $quiz->presencial_timeopen = 1_799_999_000;
         \quizaccess_presencial::save_settings($quiz);
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $replacement = delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
-        $this->assertNotEquals($original['delegation']->id, $replacement[$user->id]->id);
+        $this->assertEquals($original['delegation']->id, $replacement[$user->id]->id);
     }
 
     /**
-     * Status validation and scheduled maintenance emit one expiration per delegation.
-     *
-     * @dataProvider expiration_paths
-     * @param bool $taskfirst Whether cron processes the expiration before an access probe.
+     * Access probes after the end do not expire the delegation or emit an expiration event.
      */
-    #[\PHPUnit\Framework\Attributes\DataProvider('expiration_paths')]
-    public function test_delegation_expiration_is_audited_once(bool $taskfirst): void {
+    public function test_period_end_preserves_the_delegation_without_expiration(): void {
         $this->resetAfterTest();
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
         $quiz = $this->create_quiz();
         $user = self::getDataGenerator()->create_user();
-        delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
+        $original = delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
         $sink = $this->redirectEvents();
         $clock->bump(3600);
-        $task = new \quizaccess_presencial\task\expire_delegations();
-        if ($taskfirst) {
-            $task->execute();
-        }
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
-        $task->execute();
-        $task->execute();
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
-        $this->assertCount(1, $this->delegation_events($sink->get_events(), 'expired'));
-    }
-
-    /**
-     * Supply scheduled and synchronous expiration orderings.
-     *
-     * @return array Scheduled and synchronous expiration orderings.
-     */
-    public static function expiration_paths(): array {
-        return ['validation then cron' => [false], 'cron then validation' => [true]];
+        $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
+        $this->assertEquals($original, array_column(delegation_manager::list_current($quiz->id), null, 'userid'));
+        $this->assertEmpty($this->delegation_events($sink->get_events(), 'expired'));
+        $quiz->presencial_timeclose = $clock->time() + HOURSECS;
+        \quizaccess_presencial::save_settings($quiz);
+        $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
     }
 
     /**
@@ -441,9 +661,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
     }
 
     /**
-     * Extending an ended period before cron cannot revive its delegations or requests.
+     * Extending an ended period restores its team, while requests and invitations stay expired.
      */
-    public function test_extension_before_cron_retires_the_previous_period(): void {
+    public function test_extension_before_cron_preserves_the_team_only(): void {
         $this->resetAfterTest();
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
@@ -460,10 +680,11 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $sink = $this->redirectEvents();
         $quiz->presencial_timeclose = 1_800_003_600;
         \quizaccess_presencial::save_settings($quiz);
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
+        $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
-        $this->assertCount(1, $this->delegation_events($sink->get_events(), 'expired'));
+        $this->assertEmpty($this->delegation_events($sink->get_events(), 'expired'));
     }
 
     /**
@@ -484,7 +705,7 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         \quizaccess_presencial::save_settings($quiz);
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
-        $this->assertCount(1, $this->delegation_events($sink->get_events(), 'shortened'));
+        $this->assertEmpty($this->delegation_events($sink->get_events(), 'shortened'));
         $this->assertCount(1, array_filter($sink->get_events(), fn($event) =>
             $event instanceof \quizaccess_presencial\event\invitation_updated && $event->other['action'] === 'shortened'));
         invitation::disable($quiz->cmid, $issued['generation']);

@@ -32,3 +32,44 @@ Este procedimento usa uma instalação Moodle descartável, com banco e diretór
    ```
 
 A segunda fase confirma que o link anterior continua válido, mas não pode ser copiado; então regenera o convite e verifica que o anterior deixou de ser válido e o novo pode ser recuperado. O arquivo temporário é apagado quando todas as verificações passam.
+
+
+# Teste de atualização das Delegações sem datas próprias
+
+Use o mesmo procedimento de instalação descartável acima, com o commit `aeebc08`
+como versão anterior do plugin. O script exige a versão instalada `2026112602`.
+Na etapa 3, execute:
+
+```sh
+php "$PLUGIN_SOURCE/tests/upgrade/legacy_delegations.php" create "$STATE_FILE"
+```
+
+Depois de substituir o plugin e executar a atualização real do Moodle, use:
+
+```sh
+php "$PLUGIN_SOURCE/tests/upgrade/legacy_delegations.php" verify "$STATE_FILE"
+rmdir "$(dirname "$STATE_FILE")"
+```
+
+Para verificar também a retomada após a remoção das colunas e antes do savepoint,
+execute os comandos abaixo depois da atualização e antes de `verify`, somente
+nessa instalação descartável. Eles fazem o Moodle repetir a etapa de migração
+com o esquema já atualizado:
+
+```sh
+php "$MOODLE_DIR/admin/cli/cfg.php" --component=quizaccess_presencial --name=version --set=2026112602
+php "$MOODLE_DIR/admin/cli/cfg.php" --name=allversionshash --unset
+php "$MOODLE_DIR/admin/cli/upgrade.php" --non-interactive
+```
+
+A primeira fase cria Delegações expiradas, reincluídas e revogadas, e desabilita a
+Liberação Presencial. A segunda verifica pela API pública que a atualização
+preserva a concessão mais recente não revogada de cada usuário, inclusive uma
+concessão cujo período terminou sem alteração das datas, e que reabilitar recupera
+a mesma equipe. Concessões já expiradas não são recuperadas se a abertura ou o
+fechamento tiver mudado antes da atualização; uma nova inclusão continua criando
+outra Delegação. Também
+confirma que concessões substituídas e revogadas permanecem encerradas, que uma
+revogação mais recente não recupera uma concessão antiga e que a tarefa de
+expiração foi removida. Um conjunto adicional simula registros legados sem
+timestamps e verifica que somente sua concessão mais recente é recuperada.

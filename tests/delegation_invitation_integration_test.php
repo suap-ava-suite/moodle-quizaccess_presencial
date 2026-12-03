@@ -182,7 +182,7 @@ final class delegation_invitation_integration_test extends provider_testcase {
         $quiz->presencial_enabled = 0;
         \quizaccess_presencial::save_settings($quiz);
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $applicator->id));
-        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+        $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
 
         $quiz->presencial_enabled = 1;

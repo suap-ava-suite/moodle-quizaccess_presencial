@@ -51,7 +51,7 @@ final class applications_navigation_test extends \advanced_testcase {
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
         $quiz->presencial_timeopen = time() + ($state === 'future' ? HOURSECS : -HOURSECS);
-        $quiz->presencial_timeclose = time() + (2 * HOURSECS);
+        $quiz->presencial_timeclose = $state === 'unbounded' ? 0 : time() + (2 * HOURSECS);
         \quizaccess_presencial::save_settings($quiz);
         $user = $generator->create_user();
         if ($state === 'teacher') {
@@ -61,6 +61,10 @@ final class applications_navigation_test extends \advanced_testcase {
             if ($state === 'revoked') {
                 delegation_manager::revoke($quiz->id, $delegations[$user->id]->id, $USER->id);
             }
+        }
+        if ($state === 'disabled') {
+            $quiz->presencial_enabled = 0;
+            \quizaccess_presencial::save_settings($quiz);
         }
         $this->setUser($user);
         if ($state === 'expired') {
@@ -100,6 +104,8 @@ final class applications_navigation_test extends \advanced_testcase {
         return [
             'current' => ['current', true],
             'future' => ['future', true],
+            'without closing' => ['unbounded', true],
+            'disabled rule' => ['disabled', false],
             'no delegation' => ['unassigned', false],
             'revoked' => ['revoked', false],
             'expired' => ['expired', false],

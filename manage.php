@@ -140,8 +140,7 @@ if ($issued !== null) {
         $table = new html_table();
         $table->attributes['class'] = 'generaltable table-bordered w-100 presencial-current-applicators';
         $table->head = [get_string('fullname'), get_string('delegationorigin', 'quizaccess_presencial'),
-            get_string('authorizationperiodstart', 'quizaccess_presencial'),
-            get_string('authorizationperiodend', 'quizaccess_presencial'), get_string('actions')];
+            get_string('actions')];
         foreach ($delegations as $delegation) {
             $user = $users[$delegation->userid];
             $originstring = 'delegationorigin_' . $delegation->origin;
@@ -160,8 +159,6 @@ if ($issued !== null) {
             $table->data[] = [
                 fullname($user),
                 $origin,
-                userdate($delegation->timeopen),
-                userdate($delegation->timeclose),
                 $revokeform,
             ];
         }

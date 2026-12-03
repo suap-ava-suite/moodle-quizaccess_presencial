@@ -33,11 +33,10 @@ use quizaccess_presencial\event\delegation_updated;
  */
 final class delegation_manager {
     /**
-     * Include eligible users in the current quiz authorization period.
+     * Include eligible users regardless of the quiz authorization period.
      *
      * Repeating an inclusion for a current delegation leaves that record
-     * unchanged and emits an idempotent event. Expired or revoked records are
-     * never reused.
+     * unchanged and emits an idempotent event. Revoked records are never reused.
      *
      * @param int $quizid Quiz id.
      * @param int[] $userids Users to include.
@@ -53,21 +52,14 @@ final class delegation_manager {
         string $origin = 'direct',
         ?int $now = null,
     ): array {
-        global $DB;
-
         $context = self::quiz_context($quizid);
         require_capability('mod/quiz:manage', $context, $actorid);
 
-        $result = quiz_lock::execute($quizid, function () use ($quizid, $userids, $actorid, $origin, $now, $DB, $context) {
+        $result = quiz_lock::execute($quizid, function () use ($quizid, $userids, $actorid, $origin, $now, $context) {
             if (!management_authority::recheck($context, $actorid)) {
                 return new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
             $now ??= \core\di::get(\core\clock::class)->time();
-            self::synchronize_configuration($quizid, null, $now);
-            $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid], '*', MUST_EXIST);
-            if (!$configuration->enabled || $configuration->timeclose <= $now) {
-                return new \moodle_exception('delegationperiodclosed', 'quizaccess_presencial');
-            }
 
             $userids = array_values(array_unique(array_filter(array_map('intval', $userids))));
             foreach ($userids as $userid) {
@@ -79,7 +71,7 @@ final class delegation_manager {
             sort($userids, SORT_NUMERIC);
             $result = [];
             foreach ($userids as $userid) {
-                $included = self::create_or_find($quizid, $userid, $actorid, $origin, $configuration, $now);
+                $included = self::create_or_find($quizid, $userid, $actorid, $origin, $now);
                 $result[$userid] = $included['delegation'];
             }
             return $result;
@@ -110,13 +102,12 @@ final class delegation_manager {
             if (!self::is_eligible_user($userid)) {
                 return new \moodle_exception('ineligibleuser', 'quizaccess_presencial');
             }
-            self::synchronize_configuration($quizid, null, $now);
             $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid], '*', MUST_EXIST);
-            if (!$configuration->enabled || $configuration->timeclose <= $now) {
+            if (!$configuration->enabled || authorization_period::has_ended($configuration, $now)) {
                 return new \moodle_exception('delegationperiodclosed', 'quizaccess_presencial');
             }
 
-            return self::create_or_find($quizid, $userid, $userid, 'invite', $configuration, $now);
+            return self::create_or_find($quizid, $userid, $userid, 'invite', $now);
         });
         if ($result instanceof \moodle_exception) {
             throw $result;
@@ -165,33 +156,20 @@ final class delegation_manager {
     }
 
     /**
-     * Return current and future non-revoked delegations for a quiz.
+     * Return all non-revoked delegations, including while the rule is disabled or closed.
      *
      * @param int $quizid Quiz id.
-     * @param int|null $now Current timestamp.
      * @return array Delegations keyed by id.
      */
-    public static function list_current(int $quizid, ?int $now = null): array {
+    public static function list_current(int $quizid): array {
         global $DB;
 
         $context = self::quiz_context($quizid);
         require_capability('mod/quiz:manage', $context);
-        self::synchronize_configuration($quizid, null, $now);
-        $now ??= \core\di::get(\core\clock::class)->time();
-        $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]);
-        if (!$configuration || !$configuration->enabled) {
-            return [];
-        }
-        return $DB->get_records_select(
-            'quizaccess_presencial_delegation',
-            'quizid = :quizid AND timerevoked = 0 AND timeexpired = 0 AND timeclose > :now AND timeopen = :timeopen',
-            [
-                'quizid' => $quizid,
-                'now' => $now,
-                'timeopen' => $configuration->timeopen,
-            ],
-            'timecreated ASC',
-        );
+        return $DB->get_records('quizaccess_presencial_delegation', [
+            'quizid' => $quizid,
+            'timerevoked' => 0,
+        ], 'timecreated ASC, id ASC');
     }
 
     /**
@@ -200,41 +178,26 @@ final class delegation_manager {
      * @param int $quizid Quiz id.
      * @param int $userid User id.
      * @param int|null $now Current timestamp.
-     * @return bool Whether a valid, non-revoked delegation covers the current time.
+     * @return bool Whether a non-revoked delegation produces effect during the current configured period.
      */
     public static function is_active_applicator(int $quizid, int $userid, ?int $now = null): bool {
         global $DB;
 
-        if (!self::is_eligible_user($userid)) {
-            return false;
-        }
-        self::synchronize_configuration($quizid, null, $now);
-        $now ??= \core\di::get(\core\clock::class)->time();
-        $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]);
-        if (!$configuration || !$configuration->enabled || $now < $configuration->timeopen || $now >= $configuration->timeclose) {
-            return false;
-        }
-        return $DB->record_exists_select(
-            'quizaccess_presencial_delegation',
-            'quizid = :quizid AND userid = :userid AND timerevoked = 0 AND timeexpired = 0
-                AND timeopen = :timeopen
-                AND timeopen <= :nowopen AND timeclose > :nowclose',
-            [
-                'quizid' => $quizid,
-                'userid' => $userid,
-                'timeopen' => $configuration->timeopen,
-                'nowopen' => $now,
-                'nowclose' => $now,
-            ],
-        );
+        return quiz_lock::execute($quizid, function () use ($quizid, $userid, $now, $DB): bool {
+            $now ??= \core\di::get(\core\clock::class)->time();
+            if (!self::is_eligible_user($userid)) {
+                return false;
+            }
+            $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]) ?: null;
+            return authorization_period::is_active($configuration, $now) && $DB->record_exists(
+                'quizaccess_presencial_delegation',
+                ['quizid' => $quizid, 'userid' => $userid, 'timerevoked' => 0],
+            );
+        });
     }
 
     /**
-     * Materialize irreversible delegation transitions under the quiz lock.
-     *
-     * Shortening a period never extends a delegation's original deadline. A new future
-     * start retires its team; corrections to an ongoing start preserve current delegations.
-     * Disablement alone suspends valid delegations without ending them.
+     * Audit suspension and resumption without ending delegations.
      *
      * @param int $quizid Quiz id.
      * @param \stdClass|null $previous Previous configuration when saving settings.
@@ -243,63 +206,36 @@ final class delegation_manager {
     public static function synchronize_configuration(int $quizid, ?\stdClass $previous = null, ?int $now = null): void {
         global $DB, $USER;
 
+        if (!$previous) {
+            return;
+        }
         quiz_lock::execute($quizid, function () use ($quizid, $previous, $now, $DB, $USER): void {
-            $now ??= \core\di::get(\core\clock::class)->time();
             $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]);
-            if (!$configuration) {
+            if (!$configuration || (bool) $previous->enabled === (bool) $configuration->enabled) {
                 return;
             }
+            $now ??= \core\di::get(\core\clock::class)->time();
             $delegations = $DB->get_records('quizaccess_presencial_delegation', [
-                'quizid' => $quizid, 'timerevoked' => 0, 'timeexpired' => 0,
+                'quizid' => $quizid, 'timerevoked' => 0,
             ]);
-            $newperiod = $previous && authorization_period::starts_new_period($previous, $configuration, $now);
+            if (!$delegations) {
+                return;
+            }
+            $context = self::quiz_context($quizid);
+            $DB->set_field('quizaccess_presencial_delegation', 'timemodified', $now, [
+                'quizid' => $quizid, 'timerevoked' => 0,
+            ]);
             foreach ($delegations as $delegation) {
-                $end = min((int) $delegation->timeclose, (int) $configuration->timeclose);
-                $action = null;
-                $startchanged = (int) $delegation->timeopen !== (int) $configuration->timeopen;
-                $retired = $startchanged && (!$previous || $newperiod ||
-                    (int) $delegation->timeopen !== (int) $previous->timeopen);
-                if ($end <= $now || $retired) {
-                    $delegation->timeexpired = $now;
-                    $action = 'expired';
-                } else if ($end < (int) $delegation->timeclose) {
-                    $action = 'shortened';
-                } else if ($startchanged) {
-                    $action = 'period_changed';
-                } else if ($previous && (bool) $previous->enabled !== (bool) $configuration->enabled) {
-                    $action = $configuration->enabled ? 'resumed' : 'suspended';
-                }
-                if ($action !== null) {
-                    if (!$delegation->timeexpired) {
-                        $delegation->timeopen = $configuration->timeopen;
-                    }
-                    $delegation->timeclose = $end;
-                    $delegation->timemodified = $now;
-                    $DB->update_record('quizaccess_presencial_delegation', $delegation);
-                    self::trigger_event($delegation, (int) $USER->id, $action, $delegation->origin);
-                }
+                $delegation->timemodified = $now;
+                self::trigger_event(
+                    $delegation,
+                    (int) $USER->id,
+                    $configuration->enabled ? 'resumed' : 'suspended',
+                    $delegation->origin,
+                    $context,
+                );
             }
         });
-    }
-
-    /**
-     * Expire due delegations through the same transition used by access validation.
-     */
-    public static function expire_due(): void {
-        global $DB;
-
-        $now = \core\di::get(\core\clock::class)->time();
-        $quizids = $DB->get_fieldset_sql(
-            'SELECT DISTINCT d.quizid
-               FROM {quizaccess_presencial_delegation} d
-               JOIN {quizaccess_presencial} p ON p.quizid = d.quizid
-              WHERE d.timerevoked = 0 AND d.timeexpired = 0
-                    AND (d.timeclose <= :now OR p.timeclose <= :periodend OR d.timeopen <> p.timeopen)',
-            ['now' => $now, 'periodend' => $now],
-        );
-        foreach ($quizids as $quizid) {
-            self::synchronize_configuration((int) $quizid);
-        }
     }
 
     /**
@@ -330,7 +266,6 @@ final class delegation_manager {
      * @param int $userid Delegated account.
      * @param int $actorid User performing the operation.
      * @param string $origin Delegation origin.
-     * @param \stdClass $configuration Current quiz configuration.
      * @param int $now Current timestamp.
      * @return array Delegation record and whether it was created.
      */
@@ -339,23 +274,15 @@ final class delegation_manager {
         int $userid,
         int $actorid,
         string $origin,
-        \stdClass $configuration,
         int $now,
     ): array {
         global $DB;
 
-        $current = $DB->get_record_select(
-            'quizaccess_presencial_delegation',
-            'quizid = :quizid AND userid = :userid AND timerevoked = 0 AND timeexpired = 0 AND timeclose > :now
-                AND timeopen = :timeopen',
-            [
-                'quizid' => $quizid,
-                'userid' => $userid,
-                'now' => $now,
-                'timeopen' => $configuration->timeopen,
-            ],
-            '*',
-        );
+        $current = $DB->get_record('quizaccess_presencial_delegation', [
+            'quizid' => $quizid,
+            'userid' => $userid,
+            'timerevoked' => 0,
+        ]);
         if ($current) {
             self::trigger_event($current, $actorid, 'idempotent', $origin);
             return ['delegation' => $current, 'created' => false];
@@ -363,14 +290,11 @@ final class delegation_manager {
         $delegation = (object) [
             'quizid' => $quizid,
             'userid' => $userid,
-            'timeopen' => $configuration->timeopen,
-            'timeclose' => $configuration->timeclose,
             'origin' => $origin,
             'timecreated' => $now,
             'timemodified' => $now,
             'timerevoked' => 0,
             'revokedby' => 0,
-            'timeexpired' => 0,
         ];
         $delegation->id = $DB->insert_record('quizaccess_presencial_delegation', $delegation);
         self::trigger_event($delegation, $actorid, 'created', $origin);
@@ -384,15 +308,22 @@ final class delegation_manager {
      * @param int $actorid Acting user.
      * @param string $action Event action.
      * @param string $origin Origin of the operation.
+     * @param \context_module|null $context Module context, if already resolved by the caller.
      */
-    private static function trigger_event(\stdClass $delegation, int $actorid, string $action, string $origin): void {
+    private static function trigger_event(
+        \stdClass $delegation,
+        int $actorid,
+        string $action,
+        string $origin,
+        ?\context_module $context = null,
+    ): void {
         $eventclass = match ($action) {
             'created' => delegation_created::class,
             'idempotent' => delegation_idempotent::class,
             default => delegation_updated::class,
         };
         $event = $eventclass::create([
-            'context' => self::quiz_context((int) $delegation->quizid),
+            'context' => $context ?? self::quiz_context((int) $delegation->quizid),
             'objectid' => $delegation->id,
             'userid' => $actorid,
             'relateduserid' => $delegation->userid,

@@ -273,13 +273,6 @@ final class applications_test extends \advanced_testcase {
                 \quizaccess_presencial::save_settings($quiz);
                 $this->setUser($user);
                 break;
-            case 'new period':
-                $this->setAdminUser();
-                $quiz->presencial_timeopen = time() + HOURSECS;
-                $quiz->presencial_timeclose = time() + (2 * HOURSECS);
-                \quizaccess_presencial::save_settings($quiz);
-                $this->setUser($user);
-                break;
         }
 
         $this->assertSame(['total' => 0, 'items' => []], applications::get_page());
@@ -301,7 +294,6 @@ final class applications_test extends \advanced_testcase {
             'deleted account' => ['deletion'],
             'non-login account' => ['authentication disabled'],
             'disabled rule' => ['configuration disabled'],
-            'replacement future period' => ['new period'],
         ];
     }
 
@@ -323,9 +315,9 @@ final class applications_test extends \advanced_testcase {
     }
 
     /**
-     * Removing suspension restores the same delegation only before its expiration.
+     * Removing suspension restores access only while the configured period permits it.
      */
-    public function test_unsuspending_restores_the_same_valid_delegation_only(): void {
+    public function test_unsuspending_respects_the_current_configured_period(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $quiz = $this->create_quiz('Recoverable application', -HOURSECS);
