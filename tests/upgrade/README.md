@@ -51,10 +51,25 @@ php "$PLUGIN_SOURCE/tests/upgrade/legacy_delegations.php" verify "$STATE_FILE"
 rmdir "$(dirname "$STATE_FILE")"
 ```
 
+Para verificar também a retomada após a remoção das colunas e antes do savepoint,
+execute os comandos abaixo depois da atualização e antes de `verify`, somente
+nessa instalação descartável. Eles fazem o Moodle repetir a etapa de migração
+com o esquema já atualizado:
+
+```sh
+php "$MOODLE_DIR/admin/cli/cfg.php" --component=quizaccess_presencial --name=version --set=2026112602
+php "$MOODLE_DIR/admin/cli/cfg.php" --name=allversionshash --unset
+php "$MOODLE_DIR/admin/cli/upgrade.php" --non-interactive
+```
+
 A primeira fase cria Delegações expiradas, reincluídas e revogadas, e desabilita a
 Liberação Presencial. A segunda verifica pela API pública que a atualização
 preserva a concessão mais recente não revogada de cada usuário, inclusive uma
-concessão cujo período terminou, e que reabilitar recupera a mesma equipe. Também
+concessão cujo período terminou sem alteração das datas, e que reabilitar recupera
+a mesma equipe. Concessões já expiradas não são recuperadas se a abertura ou o
+fechamento tiver mudado antes da atualização; uma nova inclusão continua criando
+outra Delegação. Também
 confirma que concessões substituídas e revogadas permanecem encerradas, que uma
 revogação mais recente não recupera uma concessão antiga e que a tarefa de
-expiração foi removida.
+expiração foi removida. Um conjunto adicional simula registros legados sem
+timestamps e verifica que somente sua concessão mais recente é recuperada.

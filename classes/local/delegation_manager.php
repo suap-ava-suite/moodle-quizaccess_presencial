@@ -218,14 +218,21 @@ final class delegation_manager {
             $delegations = $DB->get_records('quizaccess_presencial_delegation', [
                 'quizid' => $quizid, 'timerevoked' => 0,
             ]);
+            if (!$delegations) {
+                return;
+            }
+            $context = self::quiz_context($quizid);
+            $DB->set_field('quizaccess_presencial_delegation', 'timemodified', $now, [
+                'quizid' => $quizid, 'timerevoked' => 0,
+            ]);
             foreach ($delegations as $delegation) {
                 $delegation->timemodified = $now;
-                $DB->update_record('quizaccess_presencial_delegation', $delegation);
                 self::trigger_event(
                     $delegation,
                     (int) $USER->id,
                     $configuration->enabled ? 'resumed' : 'suspended',
                     $delegation->origin,
+                    $context,
                 );
             }
         });
@@ -301,15 +308,22 @@ final class delegation_manager {
      * @param int $actorid Acting user.
      * @param string $action Event action.
      * @param string $origin Origin of the operation.
+     * @param \context_module|null $context Module context, if already resolved by the caller.
      */
-    private static function trigger_event(\stdClass $delegation, int $actorid, string $action, string $origin): void {
+    private static function trigger_event(
+        \stdClass $delegation,
+        int $actorid,
+        string $action,
+        string $origin,
+        ?\context_module $context = null,
+    ): void {
         $eventclass = match ($action) {
             'created' => delegation_created::class,
             'idempotent' => delegation_idempotent::class,
             default => delegation_updated::class,
         };
         $event = $eventclass::create([
-            'context' => self::quiz_context((int) $delegation->quizid),
+            'context' => $context ?? self::quiz_context((int) $delegation->quizid),
             'objectid' => $delegation->id,
             'userid' => $actorid,
             'relateduserid' => $delegation->userid,

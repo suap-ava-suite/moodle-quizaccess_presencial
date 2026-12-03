@@ -71,13 +71,42 @@ if ($argv[1] === 'create') {
     $manager::revoke($quiz->id, $second[$revoked->id]->id, $USER->id);
     $quiz->presencial_enabled = 0;
     \quizaccess_presencial::save_settings($quiz);
+    $closedquizzes = [];
+    foreach (['unchanged', 'newopening'] as $scenario) {
+        $closedquiz = $generator->create_module('quiz', ['course' => $course->id]);
+        $closedquiz->coursemodule = $closedquiz->cmid;
+        $closedquiz->presencial_enabled = 1;
+        $closedquiz->presencial_timeopen = $clock->time() - HOURSECS;
+        $closedquiz->presencial_timeclose = $clock->time() + 120;
+        \quizaccess_presencial::save_settings($closedquiz);
+        $closeduser = $generator->create_user();
+        $grant = $manager::include_users($closedquiz->id, [$closeduser->id], $USER->id)[$closeduser->id];
+        $clock->bump(120);
+        if ($manager::is_active_applicator($closedquiz->id, $closeduser->id)) {
+            throw new RuntimeException('The closed application should no longer authorize its applicator.');
+        }
+        if ($scenario === 'newopening') {
+            // Changing only the opening must not restore an already expired legacy grant.
+            $closedquiz->presencial_timeopen -= 60;
+        }
+        $closedquiz->presencial_enabled = 0;
+        \quizaccess_presencial::save_settings($closedquiz);
+        $closedquizzes[$scenario] = (object) ['quiz' => $closedquiz, 'delegation' => $grant];
+    }
+    // Imported grants may lack timestamps. Seed that legacy state, then verify through the public API.
+    $undateduser = $generator->create_user();
+    $undated = (object) ['quizid' => $quiz->id, 'userid' => $undateduser->id];
+    $undatedprevious = $DB->insert_record('quizaccess_presencial_delegation', $undated);
+    $undated->id = $DB->insert_record('quizaccess_presencial_delegation', $undated);
     umask(0077);
     file_put_contents($statefile, json_encode([
         'quiz' => $quiz,
         'expired' => $first[$expired->id],
         'replaced' => $second[$replaced->id],
-        'superseded' => [$first[$replaced->id]->id, $first[$revoked->id]->id],
+        'superseded' => [$first[$replaced->id]->id, $first[$revoked->id]->id, $undatedprevious],
         'revoked' => $second[$revoked->id],
+        'undated' => $undated,
+        'closedquizzes' => $closedquizzes,
     ], JSON_THROW_ON_ERROR));
     echo "Legacy expired, superseded and revoked delegations created.\n";
 } else if ($argv[1] === 'verify') {
@@ -87,7 +116,7 @@ if ($argv[1] === 'create') {
     $state = json_decode(file_get_contents($statefile), false, 512, JSON_THROW_ON_ERROR);
     $quiz = $state->quiz;
     $team = $manager::list_current($quiz->id);
-    $expectedids = [(int) $state->expired->id, (int) $state->replaced->id];
+    $expectedids = [(int) $state->replaced->id, (int) $state->undated->id];
     $actualids = array_map('intval', array_keys($team));
     sort($expectedids);
     sort($actualids);
@@ -98,7 +127,7 @@ if ($argv[1] === 'create') {
     $quiz->presencial_timeopen = $clock->time() - HOURSECS;
     $quiz->presencial_timeclose = $clock->time() + HOURSECS;
     \quizaccess_presencial::save_settings($quiz);
-    foreach ([$state->expired, $state->replaced] as $delegation) {
+    foreach ([$state->replaced, $state->undated] as $delegation) {
         if (!$manager::is_active_applicator($quiz->id, $delegation->userid)) {
             throw new RuntimeException('Reenabling should recover the migrated grant.');
         }
@@ -107,12 +136,39 @@ if ($argv[1] === 'create') {
             throw new RuntimeException('Direct inclusion should reuse the migrated delegation.');
         }
     }
-    if ($manager::is_active_applicator($quiz->id, $state->revoked->userid)) {
-        throw new RuntimeException('The upgrade restored an account whose latest grant was revoked.');
+    foreach ([$state->revoked, $state->expired] as $delegation) {
+        if ($manager::is_active_applicator($quiz->id, $delegation->userid)) {
+            throw new RuntimeException('The upgrade restored a revoked grant or an expired grant from a replaced period.');
+        }
     }
-    foreach ([...$state->superseded, $state->revoked->id] as $id) {
+    foreach ([...$state->superseded, $state->revoked->id, $state->expired->id] as $id) {
         if ($manager::revoke($quiz->id, $id, $USER->id)) {
             throw new RuntimeException('A superseded or revoked historical grant was restored.');
+        }
+    }
+    foreach ($state->closedquizzes as $scenario => $application) {
+        $restored = $scenario === 'unchanged';
+        $team = $manager::list_current($application->quiz->id);
+        $ids = array_map('intval', array_keys($team));
+        if ($ids !== ($restored ? [(int) $application->delegation->id] : [])) {
+            throw new RuntimeException('Only an expired grant from the unchanged period should survive the upgrade.');
+        }
+        $application->quiz->presencial_enabled = 1;
+        $application->quiz->presencial_timeopen = $clock->time() - HOURSECS;
+        $application->quiz->presencial_timeclose = $clock->time() + HOURSECS;
+        \quizaccess_presencial::save_settings($application->quiz);
+        if ($manager::is_active_applicator($application->quiz->id, $application->delegation->userid) !== $restored) {
+            throw new RuntimeException('Reopening should recover only the team preserved by the migration.');
+        }
+        if (!$restored) {
+            $replacement = $manager::include_users(
+                $application->quiz->id,
+                [$application->delegation->userid],
+                $USER->id,
+            );
+            if ($replacement[$application->delegation->userid]->id == $application->delegation->id) {
+                throw new RuntimeException('Reincluding a retired legacy applicator must create a new grant.');
+            }
         }
     }
     if (\core\task\manager::get_scheduled_task('quizaccess_presencial\\task\\expire_delegations')) {

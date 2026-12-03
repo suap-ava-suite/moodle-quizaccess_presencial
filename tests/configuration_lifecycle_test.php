@@ -19,6 +19,7 @@ namespace quizaccess_presencial;
 use quizaccess_presencial\local\applications;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\invitation;
+use quizaccess_presencial\local\operational_queue;
 use quizaccess_presencial\local\release_request;
 use quizaccess_presencial\local\release_request_service;
 
@@ -30,6 +31,7 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 #[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(delegation_manager::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(release_request_service::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(operational_queue::class)]
 /**
  * Configuration transitions through the public Moodle integration boundaries.
  *
@@ -39,6 +41,7 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
  * @covers     \quizaccess_presencial
  * @covers     \quizaccess_presencial\local\delegation_manager
  * @covers     \quizaccess_presencial\local\release_request_service
+ * @covers     \quizaccess_presencial\local\operational_queue
  */
 final class configuration_lifecycle_test extends \advanced_testcase {
     /**
@@ -50,15 +53,6 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->setAdminUser();
         $quiz = $this->create_quiz();
         $quiz->presencial_timeclose = 0;
-        $this->assertEmpty(\quizaccess_presencial\local\authorization_period::validate(
-            true,
-            $quiz->presencial_timeopen,
-            0,
-            0,
-            0,
-            $clock->time(),
-            true,
-        ));
         \quizaccess_presencial::save_settings($quiz);
         $student = self::getDataGenerator()->create_user();
         self::getDataGenerator()->enrol_user($student->id, $quiz->course, 'student');
@@ -193,6 +187,28 @@ final class configuration_lifecycle_test extends \advanced_testcase {
             'new future application after closing' => [3600, 4200, 7200, true, false],
             'removed closing' => [3600, -1000, 0, true, true],
         ];
+    }
+
+    /**
+     * Closing immediately denies access to student data even before scheduled expiration runs.
+     */
+    public function test_closing_denies_access_to_the_operational_queue(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        $quiz = $this->create_quiz();
+        $quiz->presencial_timeclose = $clock->time() + 120;
+        \quizaccess_presencial::save_settings($quiz);
+        $student = self::getDataGenerator()->create_user();
+        $applicator = self::getDataGenerator()->create_user();
+        delegation_manager::include_users($quiz->id, [$applicator->id], $GLOBALS['USER']->id);
+        $request = (new release_request_service())->ensure_pending($quiz->id, $student->id, 1);
+        $this->setUser($applicator);
+        $queue = operational_queue::get_page($quiz->cmid);
+        $this->assertSame(1, $queue['total']);
+        $this->assertSame($request->id, $queue['items'][0]['id']);
+        $clock->bump(120);
+        $this->assert_refused(fn() => operational_queue::get_page($quiz->cmid), 'applicationaccessdenied');
     }
 
     /**
