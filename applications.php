@@ -23,7 +23,7 @@
  */
 
 use quizaccess_presencial\local\applications;
-use quizaccess_presencial\output\authorization_period;
+use quizaccess_presencial\output\quiz_availability;
 
 require_once(__DIR__ . '/../../../../config.php');
 
@@ -61,8 +61,8 @@ if (!$applications['total']) {
         $table->data[] = [
             format_string($application['coursename'], true, ['context' => context_course::instance($application['courseid'])]),
             format_string($application['quizname'], true, ['context' => $context]),
-            userdate($application['timeopen']),
-            authorization_period::format_closing((int) $application['timeclose']),
+            quiz_availability::format_opening((int) $application['timeopen']),
+            quiz_availability::format_closing((int) $application['timeclose']),
             get_string('applicationstate_' . $application['state'], 'quizaccess_presencial'),
             $application['pendingcount'],
             html_writer::link(

@@ -23,7 +23,7 @@
  */
 
 use quizaccess_presencial\local\invitation;
-use quizaccess_presencial\output\authorization_period;
+use quizaccess_presencial\output\quiz_availability;
 
 require_once(__DIR__ . '/../../../../config.php');
 
@@ -83,7 +83,8 @@ $table->data = [
     [get_string('invitationquiz', 'quizaccess_presencial'), $details['quiz']],
     [
         get_string('invitationperiod', 'quizaccess_presencial'),
-        userdate($details['timeopen']) . ' - ' . authorization_period::format_closing((int) $details['timeclose']),
+        quiz_availability::format_opening((int) $details['timeopen']) . ' - ' .
+            quiz_availability::format_closing((int) $details['timeclose']),
     ],
     [get_string('invitationteacher', 'quizaccess_presencial'), $details['teacher']],
 ];

@@ -42,7 +42,7 @@ final class qr_authorization {
                 MUST_EXIST
             );
             $now = \core\di::get(\core\clock::class)->time();
-            if (!authorization_period::is_active($configuration, $now)) {
+            if (!quiz_availability::is_active($configuration, $now)) {
                 return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
             }
             if ((int) $record->userid !== (int) $USER->id || !self::revisable($record, $now)) {
@@ -136,10 +136,7 @@ final class qr_authorization {
      */
     private static function lock_configuration(int $quizid): ?\stdClass {
         global $DB;
-        return $DB->get_record_sql(
-            'SELECT * FROM {quizaccess_presencial} WHERE quizid = :quizid FOR UPDATE',
-            ['quizid' => $quizid],
-        ) ?: null;
+        return quiz_availability::get_configuration((int) $quizid, true) ?: null;
     }
 
     /**

@@ -18,7 +18,6 @@ use mod_quiz\local\access_rule_base;
 use mod_quiz\form\preflight_check_form;
 use mod_quiz\quiz_settings;
 use quizaccess_presencial\event\configuration_updated;
-use quizaccess_presencial\local\authorization_period;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\invitation;
 use quizaccess_presencial\local\quiz_lock;
@@ -164,8 +163,6 @@ class quizaccess_presencial extends access_rule_base {
      * @param \MoodleQuickForm $mform Wrapped MoodleQuickForm.
      */
     public static function add_settings_form_fields(\mod_quiz_mod_form $quizform, \MoodleQuickForm $mform): void {
-        global $DB;
-
         if (!has_capability('mod/quiz:manage', $quizform->get_context())) {
             return;
         }
@@ -173,81 +170,7 @@ class quizaccess_presencial extends access_rule_base {
         $mform->addElement('header', 'presencialsettings', get_string('pluginname', 'quizaccess_presencial'));
         $mform->addElement('selectyesno', 'presencial_enabled', get_string('enable', 'quizaccess_presencial'));
         $mform->setDefault('presencial_enabled', 0);
-        $mform->addElement(
-            'date_time_selector',
-            'presencial_timeopen',
-            get_string('authorizationperiodstart', 'quizaccess_presencial'),
-            ['optional' => true],
-        );
-        $mform->addElement(
-            'date_time_selector',
-            'presencial_timeclose',
-            get_string('authorizationperiodend', 'quizaccess_presencial'),
-            ['optional' => true],
-        );
-        $instance = $quizform->get_instance();
-        $hasconfiguration = $instance && $DB->record_exists('quizaccess_presencial', ['quizid' => $instance]);
-        if (!$hasconfiguration) {
-            $mform->hideIf('presencial_timeopen', 'presencial_enabled', 'eq', 0);
-            $mform->hideIf('presencial_timeclose', 'presencial_enabled', 'eq', 0);
-        }
-    }
-
-    /**
-     * Validate configuration before Moodle persists either quiz or plugin settings.
-     *
-     * @param array $errors Existing validation errors.
-     * @param array $data Submitted form data.
-     * @param array $files Submitted files.
-     * @param \mod_quiz_mod_form $quizform Quiz settings form.
-     * @return array Validation errors.
-     */
-    public static function validate_settings_form_fields(
-        array $errors,
-        array $data,
-        $files,
-        \mod_quiz_mod_form $quizform,
-    ): array {
-        global $DB;
-
-        if (!has_capability('mod/quiz:manage', $quizform->get_context())) {
-            return $errors;
-        }
-
-        $enabled = !empty($data['presencial_enabled']);
-        $instance = $quizform->get_instance();
-        // The form's current record only contains fields from {quiz}.
-        $configuration = $instance
-            ? $DB->get_record('quizaccess_presencial', ['quizid' => $instance])
-            : null;
-        $start = (int) ($data['presencial_timeopen'] ?? 0);
-        $end = (int) ($data['presencial_timeclose'] ?? 0);
-        if ($enabled && empty($quizform->get_instance())) {
-            [$start, $end] = self::initial_authorization_period(
-                $start,
-                $end,
-                (int) ($data['timeopen'] ?? 0),
-                (int) ($data['timeclose'] ?? 0),
-            );
-        }
-        $requirefuture = $enabled && (
-            empty($configuration->enabled) ||
-            $start !== (int) ($configuration->timeopen ?? 0) ||
-            $end !== (int) ($configuration->timeclose ?? 0)
-        );
-        $perioderrors = authorization_period::validate(
-            $enabled || (bool) $configuration,
-            $start,
-            $end,
-            (int) ($data['timeopen'] ?? 0),
-            (int) ($data['timeclose'] ?? 0),
-            time(),
-            $requirefuture,
-        );
-        foreach ($perioderrors as $field => $string) {
-            $errors[$field] = get_string($string, 'quizaccess_presencial');
-        }
-        return $errors;
+        $mform->addHelpButton('presencial_enabled', 'enable', 'quizaccess_presencial');
     }
 
     /**
@@ -278,119 +201,33 @@ class quizaccess_presencial extends access_rule_base {
         global $DB;
 
         $existing = $DB->get_record('quizaccess_presencial', ['quizid' => $quiz->id]) ?: null;
-        $previousend = (int) ($existing->timeclose ?? 0);
-        if (
-            $existing && (!$existing->enabled || authorization_period::has_ended(
-                $existing,
-                \core\di::get(\core\clock::class)->time(),
-            ))
-        ) {
-            (new release_request_service())->expire_for_quiz((int) $quiz->id);
-        }
-        if (empty($quiz->presencial_enabled)) {
-            if (!$existing) {
-                return;
-            }
-
-            $previousconfiguration = clone $existing;
-            $previous = self::configuration_state($existing);
-            $existing->enabled = 0;
-            $existing->timeopen = isset($quiz->presencial_timeopen)
-                ? (int) $quiz->presencial_timeopen
-                : (int) $existing->timeopen;
-            $existing->timeclose = isset($quiz->presencial_timeclose)
-                ? (int) $quiz->presencial_timeclose
-                : (int) $existing->timeclose;
-            $current = self::configuration_state($existing);
-            if ($previous === $current) {
-                return;
-            }
-
-            $existing->timemodified = \core\di::get(\core\clock::class)->time();
-            $DB->update_record('quizaccess_presencial', $existing);
-            invitation::synchronize_configuration($quiz->coursemodule, $previousend);
-            delegation_manager::synchronize_configuration((int) $quiz->id, $previousconfiguration);
-            self::trigger_configuration_event(
-                $quiz,
-                $previous['enabled'] ? 'disabled' : 'period_changed',
-                $previous,
-                $current,
-            );
-            if ($previous['enabled']) {
-                (new release_request_service())->expire_for_quiz((int) $quiz->id);
-            }
+        $enabled = !empty($quiz->presencial_enabled);
+        if (!$existing && !$enabled) {
             return;
         }
-
         $now = \core\di::get(\core\clock::class)->time();
-        $start = (int) ($quiz->presencial_timeopen ?? 0);
-        $end = (int) ($quiz->presencial_timeclose ?? 0);
-        if (!$existing) {
-            [$start, $end] = self::initial_authorization_period(
-                $start,
-                $end,
-                (int) ($quiz->timeopen ?? 0),
-                (int) ($quiz->timeclose ?? 0),
-            );
-        }
-        $record = (object) [
-            'quizid' => $quiz->id,
-            'enabled' => 1,
-            'timeopen' => $start,
-            'timeclose' => $end,
-            'timemodified' => $now,
-        ];
-        $previous = self::configuration_state($existing);
-        $current = self::configuration_state($record);
-        if ($existing) {
-            if ($previous === $current) {
-                return;
+        $previous = ['enabled' => (bool) ($existing->enabled ?? false)];
+        $current = ['enabled' => $enabled];
+        if ($previous !== $current) {
+            $record = (object) [
+                'quizid' => $quiz->id,
+                'enabled' => (int) $enabled,
+                'timemodified' => $now,
+            ];
+            if ($existing) {
+                $record->id = $existing->id;
+                $DB->update_record('quizaccess_presencial', $record);
+            } else {
+                $record->timecreated = $now;
+                $DB->insert_record('quizaccess_presencial', $record);
             }
-            $record->id = $existing->id;
-            $DB->update_record('quizaccess_presencial', $record);
-            $action = $previous['enabled'] ? 'period_changed' : 'enabled';
-        } else {
-            $record->timecreated = $now;
-            $DB->insert_record('quizaccess_presencial', $record);
-            $action = 'enabled';
+            self::trigger_configuration_event($quiz, $enabled ? 'enabled' : 'disabled', $previous, $current);
+            delegation_manager::synchronize_configuration((int) $quiz->id, $existing);
         }
-        if ($existing && authorization_period::starts_new_period($existing, $record, $now)) {
-            (new release_request_service())->expire_for_quiz((int) $quiz->id);
-        }
-        self::trigger_configuration_event($quiz, $action, $previous, $current);
-        invitation::synchronize_configuration($quiz->coursemodule, $previousend);
-        delegation_manager::synchronize_configuration((int) $quiz->id, $existing);
-        if ($existing && authorization_period::starts_new_period($existing, $record, $now)) {
-            $status = invitation::get_status($quiz->coursemodule);
-            invitation::disable($quiz->coursemodule, $status['generation']);
-        }
-    }
 
-    /**
-     * Use native availability for the missing bounds of an initial period.
-     *
-     * @param int $start Submitted authorization period start.
-     * @param int $end Submitted authorization period end.
-     * @param int $quizstart Native quiz availability start.
-     * @param int $quizend Native quiz availability end.
-     * @return int[] Authorization period bounds.
-     */
-    private static function initial_authorization_period(int $start, int $end, int $quizstart, int $quizend): array {
-        return [$start ?: $quizstart, $end ?: $quizend];
-    }
-
-    /**
-     * Convert a persisted configuration to the audit state included in events.
-     *
-     * @param \stdClass|null $configuration Persisted configuration, if any.
-     * @return array Configuration state.
-     */
-    private static function configuration_state(?\stdClass $configuration): array {
-        return [
-            'enabled' => (bool) ($configuration->enabled ?? false),
-            'timeopen' => (int) ($configuration->timeopen ?? 0),
-            'timeclose' => (int) ($configuration->timeclose ?? 0),
-        ];
+        // Reconcile even when only Moodle's native availability changed.
+        invitation::synchronize_configuration($quiz->coursemodule);
+        (new release_request_service())->synchronize_quiz_availability((int) $quiz->id);
     }
 
     /**
@@ -416,9 +253,7 @@ class quizaccess_presencial extends access_rule_base {
      */
     public static function get_settings_sql($quizid): array {
         return [
-            'COALESCE(presencial.enabled, 0) AS presencial_enabled, ' .
-                'COALESCE(presencial.timeopen, quiz.timeopen) AS presencial_timeopen, ' .
-                'COALESCE(presencial.timeclose, quiz.timeclose) AS presencial_timeclose',
+            'COALESCE(presencial.enabled, 0) AS presencial_enabled',
             'LEFT JOIN {quizaccess_presencial} presencial ON presencial.quizid = quiz.id',
             [],
         ];

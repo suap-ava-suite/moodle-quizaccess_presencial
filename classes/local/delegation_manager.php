@@ -102,8 +102,8 @@ final class delegation_manager {
             if (!self::is_eligible_user($userid)) {
                 return new \moodle_exception('ineligibleuser', 'quizaccess_presencial');
             }
-            $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid], '*', MUST_EXIST);
-            if (!$configuration->enabled || authorization_period::has_ended($configuration, $now)) {
+            $configuration = quiz_availability::get_configuration((int) $quizid);
+            if (!$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
                 return new \moodle_exception('delegationperiodclosed', 'quizaccess_presencial');
             }
 
@@ -188,8 +188,8 @@ final class delegation_manager {
             if (!self::is_eligible_user($userid)) {
                 return false;
             }
-            $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]) ?: null;
-            return authorization_period::is_active($configuration, $now) && $DB->record_exists(
+            $configuration = quiz_availability::get_configuration((int) $quizid) ?: null;
+            return quiz_availability::is_active($configuration, $now) && $DB->record_exists(
                 'quizaccess_presencial_delegation',
                 ['quizid' => $quizid, 'userid' => $userid, 'timerevoked' => 0],
             );
@@ -210,7 +210,7 @@ final class delegation_manager {
             return;
         }
         quiz_lock::execute($quizid, function () use ($quizid, $previous, $now, $DB, $USER): void {
-            $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]);
+            $configuration = quiz_availability::get_configuration((int) $quizid);
             if (!$configuration || (bool) $previous->enabled === (bool) $configuration->enabled) {
                 return;
             }

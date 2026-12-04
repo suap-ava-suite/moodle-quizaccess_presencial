@@ -47,7 +47,7 @@ final class release_request {
     }
 
     /**
-     * States eligible for deadline-based expiration.
+     * States eligible for administrative deadline-based expiration.
      *
      * @return string[] States that can expire when expiresat is reached.
      */
@@ -78,7 +78,7 @@ final class release_request {
     public int $timecreated;
     /** @var string Complete plain-text rejection explanation. */
     public string $rejectionreason;
-    /** @var int Deadline applicable only to a pending request or an unused authorization. */
+    /** @var int Administrative deadline, or native closing for a rejection (zero when unbounded). */
     public int $expiresat;
 
     /**
