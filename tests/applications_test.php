@@ -25,6 +25,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(applications::class)]
 /**
@@ -256,7 +257,7 @@ final class applications_test extends \advanced_testcase {
                 delegation_manager::revoke($quiz->id, $delegations[$user->id]->id, $actorid);
                 break;
             case 'expiration':
-                $this->mock_clock_with_frozen((int) $quiz->presencial_timeclose);
+                $this->mock_clock_with_frozen((int) $quiz->timeclose);
                 break;
             case 'suspension':
                 user_update_user((object) ['id' => $user->id, 'suspended' => 1]);
@@ -270,7 +271,9 @@ final class applications_test extends \advanced_testcase {
             case 'configuration disabled':
                 $this->setAdminUser();
                 $quiz->presencial_enabled = 0;
-                \quizaccess_presencial::save_settings($quiz);
+                $quiz->instance = $quiz->id;
+                $quiz->quizpassword = $quiz->password;
+                \quiz_update_instance($quiz, null);
                 $this->setUser($user);
                 break;
         }
@@ -309,7 +312,7 @@ final class applications_test extends \advanced_testcase {
         $this->setUser($user);
 
         $this->assertFalse(applications::get_application($quiz->cmid)['canoperate']);
-        $this->mock_clock_with_frozen((int) $quiz->presencial_timeopen);
+        $this->mock_clock_with_frozen((int) $quiz->timeopen);
         $this->assertTrue(applications::get_application($quiz->cmid)['canoperate']);
         $this->assertSame('current', applications::get_page()['items'][0]['state']);
     }
@@ -335,7 +338,7 @@ final class applications_test extends \advanced_testcase {
         $this->assertSame((int) $delegations[$user->id]->id, (int) reset($current)->id);
 
         user_update_user((object) ['id' => $user->id, 'suspended' => 1]);
-        $this->mock_clock_with_frozen((int) $quiz->presencial_timeclose);
+        $this->mock_clock_with_frozen((int) $quiz->timeclose);
         user_update_user((object) ['id' => $user->id, 'suspended' => 0]);
         $this->setUser($user);
         $this->assertEmpty(applications::get_page()['items']);
@@ -385,7 +388,7 @@ final class applications_test extends \advanced_testcase {
     }
 
     /**
-     * Create a quiz and configure its finite authorization period through Moodle.
+     * Create a quiz and configure its finite quiz availability through Moodle.
      *
      * @param string $name Quiz name.
      * @param int $startoffset Authorization start relative to now.
@@ -401,9 +404,11 @@ final class applications_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() + $startoffset;
-        $quiz->presencial_timeclose = time() + (3 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() + $startoffset;
+        $quiz->timeclose = time() + (3 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 }
