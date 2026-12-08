@@ -30,6 +30,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(delegation_manager::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(invitation::class)]
@@ -180,13 +181,17 @@ final class delegation_invitation_integration_test extends provider_testcase {
         $issued = invitation::generate($quiz->cmid, 0);
 
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $applicator->id));
         $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
 
         $quiz->presencial_enabled = 1;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $applicator->id));
         $current = delegation_manager::list_current($quiz->id);
         $this->assertSame((int) $included[$applicator->id]->id, (int) reset($current)->id);
@@ -324,7 +329,7 @@ final class delegation_invitation_integration_test extends provider_testcase {
     }
 
     /**
-     * Create a quiz with an enabled authorization period, as the site administrator.
+     * Create a quiz with an enabled quiz availability, as the site administrator.
      *
      * @return \stdClass Quiz record.
      */
@@ -338,9 +343,11 @@ final class delegation_invitation_integration_test extends provider_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - HOURSECS;
-        $quiz->presencial_timeclose = time() + (2 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - HOURSECS;
+        $quiz->timeclose = time() + (2 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 }

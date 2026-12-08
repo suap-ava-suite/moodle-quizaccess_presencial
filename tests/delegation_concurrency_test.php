@@ -51,9 +51,11 @@ final class delegation_concurrency_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - HOURSECS;
-        $quiz->presencial_timeclose = time() + HOURSECS;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - HOURSECS;
+        $quiz->timeclose = time() + HOURSECS;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $applicator = self::getDataGenerator()->create_user();
         $issued = invitation::generate($quiz->cmid, 0);
 
@@ -172,9 +174,11 @@ final class delegation_concurrency_test extends \advanced_testcase {
         $quiz = self::getDataGenerator()->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - 100;
-        $quiz->presencial_timeclose = time() + 3600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - 100;
+        $quiz->timeclose = time() + 3600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $context = \context_module::instance($quiz->cmid);
         $teacher = self::getDataGenerator()->create_user();
         $applicator = self::getDataGenerator()->create_user();
@@ -623,7 +627,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
     }
 
     /**
-     * Create a quiz with an active authorization period for the authority scenarios.
+     * Create a quiz with an active quiz availability for the authority scenarios.
      *
      * @return \stdClass Configured quiz.
      */
@@ -633,9 +637,11 @@ final class delegation_concurrency_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - 100;
-        $quiz->presencial_timeclose = time() + 3600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - 100;
+        $quiz->timeclose = time() + 3600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 
