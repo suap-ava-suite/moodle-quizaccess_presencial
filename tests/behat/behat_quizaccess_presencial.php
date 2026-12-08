@@ -410,21 +410,24 @@ class behat_quizaccess_presencial extends behat_base {
     /**
      * Arrange a current or future period through the public quiz settings boundary.
      *
-     * @Given the authorization period for :quizname starts :period
+     * @Given the quiz availability for :quizname starts :period
      * @param string $quizname Quiz name.
      * @param string $period Whether authorization starts now or later.
      */
-    public function the_authorization_period_starts(string $quizname, string $period): void {
+    public function the_quiz_availability_starts(string $quizname, string $period): void {
         global $CFG, $DB;
 
         require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+        require_once($CFG->dirroot . '/mod/quiz/lib.php');
         $quizid = $DB->get_field('quiz', 'id', ['name' => $quizname], MUST_EXIST);
         $quiz = \mod_quiz\quiz_settings::create($quizid)->get_quiz();
         $cm = get_coursemodule_from_instance('quiz', $quizid, $quiz->course, false, MUST_EXIST);
         $quiz->coursemodule = $cm->id;
-        $quiz->presencial_timeopen = time() + ($period === 'later' ? HOURSECS : -HOURSECS);
-        $quiz->presencial_timeclose = time() + (2 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() + ($period === 'later' ? HOURSECS : -HOURSECS);
+        $quiz->timeclose = time() + (2 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
     }
 
     /**
@@ -573,7 +576,7 @@ class behat_quizaccess_presencial extends behat_base {
         require_once($CFG->libdir . '/testing/classes/frozen_clock.php');
         $clock = \core\di::get(\core\clock::class);
         try {
-            \core\di::set(\core\clock::class, new \frozen_clock((int) $quiz->presencial_timeclose));
+            \core\di::set(\core\clock::class, new \frozen_clock((int) $quiz->timeclose));
             (new \quizaccess_presencial\task\expire_invitations())->execute();
         } finally {
             \core\di::set(\core\clock::class, $clock);
@@ -583,10 +586,10 @@ class behat_quizaccess_presencial extends behat_base {
     /**
      * Change the quiz opening so it conflicts with the in-person release period.
      *
-     * @Given the opening of :quizname conflicts with its in-person release period
+     * @Given the opening of :quizname is postponed
      * @param string $quizname Quiz name.
      */
-    public function the_quiz_opening_conflicts_with_the_release_period(string $quizname): void {
+    public function the_quiz_opening_is_postponed(string $quizname): void {
         global $CFG, $DB;
 
         require_once($CFG->dirroot . '/mod/quiz/lib.php');
@@ -595,7 +598,7 @@ class behat_quizaccess_presencial extends behat_base {
         $quiz->instance = $quizid;
         $quiz->coursemodule = get_coursemodule_from_instance('quiz', $quizid, 0, false, MUST_EXIST)->id;
         $quiz->quizpassword = $quiz->password;
-        $quiz->timeopen = $quiz->presencial_timeopen + HOURSECS;
+        $quiz->timeopen = $quiz->timeopen + HOURSECS;
         quiz_update_instance($quiz, null);
     }
 
@@ -635,7 +638,7 @@ class behat_quizaccess_presencial extends behat_base {
             $timezone = $user->timezone;
         }
         try {
-            $date = userdate((int) $quiz->presencial_timeclose, '', $timezone);
+            $date = userdate((int) $quiz->timeclose, '', $timezone);
             $expected = get_string('invitationexpiredat', 'quizaccess_presencial', $date);
         } finally {
             force_current_language($language);
@@ -1024,6 +1027,7 @@ class behat_quizaccess_presencial extends behat_base {
         global $CFG, $DB, $USER;
 
         require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+        require_once($CFG->dirroot . '/mod/quiz/lib.php');
         $quizid = $DB->get_field('quiz', 'id', ['name' => $quizname], MUST_EXIST);
         $previoususer = $USER;
         try {
@@ -1033,18 +1037,20 @@ class behat_quizaccess_presencial extends behat_base {
             $quiz->presencial_enabled = $state === 'disabled' ? 0 : 1;
             $now = \core\di::get(\core\clock::class)->time();
             if ($state === 'future') {
-                $quiz->presencial_timeopen = $now + HOURSECS;
-                $quiz->presencial_timeclose = $now + 2 * HOURSECS;
+                $quiz->timeopen = $now + HOURSECS;
+                $quiz->timeclose = $now + 2 * HOURSECS;
             } else if ($state === 'reopened') {
-                $quiz->presencial_timeopen = $now - HOURSECS;
-                $quiz->presencial_timeclose = $now + HOURSECS;
+                $quiz->timeopen = $now - HOURSECS;
+                $quiz->timeclose = $now + HOURSECS;
             } else if ($state === 'ended') {
-                $quiz->presencial_timeopen = $now - HOURSECS;
-                $quiz->presencial_timeclose = $now - 1;
+                $quiz->timeopen = $now - HOURSECS;
+                $quiz->timeclose = $now - 1;
             } else if (!in_array($state, ['disabled', 'enabled'], true)) {
                 throw new coding_exception('Unknown release configuration state: ' . $state);
             }
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
         } finally {
             \core\session\manager::set_user($previoususer);
         }

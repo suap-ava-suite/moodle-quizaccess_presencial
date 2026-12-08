@@ -17,7 +17,7 @@ Feature: Manage the in-person release invitation
       | teacher1 | C1     | editingteacher |
       | student1 | C1     | student        |
     And the following "activities" exist:
-      | activity | name   | intro                    | course | idnumber | presencial_enabled | presencial_timeopen       | presencial_timeclose      |
+      | activity | name   | intro                    | course | idnumber | presencial_enabled | timeopen                   | timeclose                  |
       | quiz     | Quiz 1 | Secret quiz introduction | C1     | quiz1    | 1                  | ## 1 January 2020 08:00 ## | ## 1 January 2030 20:00 ## |
 
   @javascript
@@ -99,28 +99,27 @@ Feature: Manage the in-person release invitation
     And I should not see "The invitation expired on"
     And "Invitation link" "field" should not exist
 
-  Scenario: An incompatible quiz schedule does not report an encryption failure
+  Scenario: Postponing quiz opening preserves invitation acceptance and copying
     Given I am on the "Quiz 1" "mod_quiz > View" page logged in as "teacher1"
     And I navigate to "Manage application team" in current page administration
     And I press "Generate invitation"
-    And the opening of "Quiz 1" conflicts with its in-person release period
+    And the opening of "Quiz 1" is postponed
     When I follow "Return to invitation management"
     Then I should see "The invitation is active."
-    And I should see "Enable in-person release and set a valid authorization period before generating an invitation."
     And I should not see "The invitation link cannot be copied."
-    And "Invitation link" "field" should not exist
+    And "Invitation link" "field" should exist
 
-  Scenario: An expired authorization period does not allow issuing invitations
+  Scenario: A closed quiz does not allow issuing invitations
     Given the following "activities" exist:
-      | activity | name         | course | idnumber    | presencial_enabled | presencial_timeopen       | presencial_timeclose      |
+      | activity | name         | course | idnumber    | presencial_enabled | timeopen                   | timeclose                  |
       | quiz     | Expired quiz | C1     | expiredquiz | 1                  | ## 1 January 2020 08:00 ## | ## 2 January 2020 20:00 ## |
     And I am on the "Expired quiz" "mod_quiz > View" page logged in as "teacher1"
     When I navigate to "Manage application team" in current page administration
-    Then I should see "Enable in-person release and set a valid authorization period before generating an invitation."
+    Then I should see "Enable in-person release and ensure the quiz has not closed before generating an invitation."
     And "Generate invitation" "button" should not exist
 
   @javascript
-  Scenario Outline: An unenrolled eligible account returns to the restricted invitation after login before or during the authorization period
+  Scenario Outline: An unenrolled eligible account returns to the restricted invitation after login before or during quiz availability
     Given the following "users" exist:
       | username    | firstname  | lastname | email                  |
       | applicator1 | Applicator | One      | applicator@example.com |
@@ -145,7 +144,7 @@ Feature: Manage the in-person release invitation
     And the following "grade grades" exist:
       | gradeitem     | user     | grade | feedback                |
       | Private grade | student1 | 73.25 | Secret grading feedback |
-    And the authorization period for "Quiz 1" starts "<period>"
+    And the quiz availability for "Quiz 1" starts "<period>"
     And I am on the "Quiz 1" "mod_quiz > View" page logged in as "teacher1"
     And I navigate to "Manage application team" in current page administration
     And I press "Generate invitation"
@@ -162,7 +161,7 @@ Feature: Manage the in-person release invitation
     Then I should be on the remembered invitation page
     And I should see "Course 1"
     And I should see "Quiz 1"
-    And I should see "Authorization period"
+    And I should see "Quiz availability"
     And I should see "Teacher One"
     And "Accept invitation" "button" should exist
     And I should not see "You are now part of the application team."

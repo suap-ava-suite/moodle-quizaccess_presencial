@@ -21,8 +21,8 @@ Feature: Keep keyboard navigation predictable when a release decision changes
       | contextlevel | reference | name       |
       | Course       | C1        | Test bank  |
     And the following "activities" exist:
-      | activity | name      | course | idnumber | timeopen | timeclose | presencial_enabled | presencial_timeopen | presencial_timeclose |
-      | quiz     | Quiz 1    | C1     | quiz1    | 0        | 0         | 1                  | ## 1 January 2020 ## | ## 1 January 2099 ## |
+      | activity | name   | course | idnumber | timeopen             | timeclose            | presencial_enabled |
+      | quiz     | Quiz 1 | C1     | quiz1    | ## 1 January 2020 ## | ## 1 January 2099 ## | 1                  |
     And the following "questions" exist:
       | questioncategory | qtype     | name | questiontext |
       | Test bank        | truefalse | Q1   | Question 1   |
