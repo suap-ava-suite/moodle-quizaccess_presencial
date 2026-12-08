@@ -22,6 +22,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(invitation::class)]
 /**
@@ -129,7 +130,7 @@ final class invitation_test extends \advanced_testcase {
     /**
      * An incompatible quiz schedule is not reported as an encryption failure.
      */
-    public function test_incompatible_quiz_schedule_prevents_invitation_recovery(): void {
+    public function test_postponing_quiz_opening_preserves_invitation_recovery(): void {
         global $CFG;
 
         $this->resetAfterTest();
@@ -146,12 +147,12 @@ final class invitation_test extends \advanced_testcase {
         $sink = $this->redirectEvents();
         $details = invitation::get_management_details($quiz->cmid);
         $this->assertSame('active', $details['state']);
-        $this->assertNull($details['token']);
-        $this->assertSame('configuration', $details['copyreason']);
-        $this->assertFalse($details['canissue']);
-        $this->assertCount(0, $sink->get_events());
+        $this->assertSame($issued['token'], $details['token']);
+        $this->assertNull($details['copyreason']);
+        $this->assertTrue($details['canissue']);
+        $this->assertCount(1, $sink->get_events());
         $sink->close();
-        $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
+        $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
     }
 
     /**
@@ -262,7 +263,7 @@ final class invitation_test extends \advanced_testcase {
         $status = invitation::get_status($quiz->cmid);
         $this->assertSame('active', $status['state']);
         $this->assertSame(1, $status['generation']);
-        $this->assertEquals($quiz->presencial_timeclose, $status['timeexpires']);
+        $this->assertEquals($quiz->timeclose, $status['timeexpires']);
         $this->assertArrayNotHasKey('token', $status);
         $this->assertArrayNotHasKey('tokenhash', $status);
         $this->assertArrayNotHasKey('url', $status);
@@ -424,25 +425,59 @@ final class invitation_test extends \advanced_testcase {
     /**
      * Shortening irreversibly caps expiry; extending the period requires a new secret.
      */
-    public function test_period_reduction_and_extension_do_not_resurrect_the_invitation(): void {
+    public function test_invitation_follows_closing_changes_until_expiry(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $clock = $this->mock_clock_with_frozen(strtotime('2030-01-01 09:00:00 UTC'));
         $quiz = $this->configured_quiz();
         $issued = invitation::generate($quiz->cmid, 0);
-        $quiz->presencial_timeclose = strtotime('2030-01-01 15:00:00 UTC');
-        \quizaccess_presencial::save_settings($quiz);
-        $quiz->presencial_timeclose = strtotime('2030-01-01 21:00:00 UTC');
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = strtotime('2030-01-01 15:00:00 UTC');
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
+        $quiz->timeclose = strtotime('2030-01-01 21:00:00 UTC');
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
 
-        $this->assertSame(strtotime('2030-01-01 15:00:00 UTC'), invitation::get_status($quiz->cmid)['timeexpires']);
+        $this->assertSame(strtotime('2030-01-01 21:00:00 UTC'), invitation::get_status($quiz->cmid)['timeexpires']);
         $this->assertSame($issued['token'], invitation::get_management_details($quiz->cmid)['token']);
         $clock->set_to(strtotime('2030-01-01 15:00:00 UTC'));
+        $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
+        $clock->set_to(strtotime('2030-01-01 21:00:00 UTC'));
         $this->assertNull(invitation::get_management_details($quiz->cmid)['token']);
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
+        $quiz->timeclose = 0;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
+        $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $replacement = invitation::generate($quiz->cmid, 1);
-        $this->assertSame($quiz->presencial_timeclose, $replacement['timeexpires']);
+        $this->assertSame(0, $replacement['timeexpires']);
         $this->assertTrue(invitation::validate($quiz->cmid, $replacement['token']));
+    }
+
+    /**
+     * Calendar changes update the invitation before the old deadline passes.
+     */
+    public function test_calendar_extension_keeps_invitation_valid_after_the_previous_closing(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $clock = $this->mock_clock_with_frozen(strtotime('2030-01-01 09:00:00 UTC'));
+        $quiz = $this->configured_quiz();
+        $issued = invitation::generate($quiz->cmid, 0);
+        $event = new \calendar_event([
+            'name' => 'Quiz closes', 'description' => '', 'format' => FORMAT_HTML,
+            'courseid' => $quiz->course, 'groupid' => 0, 'userid' => 0,
+            'modulename' => 'quiz', 'instance' => $quiz->id,
+            'eventtype' => QUIZ_EVENT_TYPE_CLOSE,
+            'timestart' => strtotime('2030-01-02 20:00:00 UTC'),
+            'timeduration' => 0, 'visible' => 1,
+        ]);
+        \mod_quiz_core_calendar_event_timestart_updated($event, $quiz);
+        $clock->set_to(strtotime('2030-01-02 09:00:00 UTC'));
+        $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
+        $this->assertSame(strtotime('2030-01-02 20:00:00 UTC'), invitation::get_status($quiz->cmid)['timeexpires']);
     }
 
     /**
@@ -455,8 +490,10 @@ final class invitation_test extends \advanced_testcase {
         $quiz = $this->configured_quiz();
         $issued = invitation::generate($quiz->cmid, 0);
         $clock->set_to($issued['timeexpires']);
-        $quiz->presencial_timeclose = strtotime('2030-01-01 21:00:00 UTC');
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = strtotime('2030-01-01 21:00:00 UTC');
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
 
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertSame('expired', invitation::get_status($quiz->cmid)['state']);
@@ -471,12 +508,16 @@ final class invitation_test extends \advanced_testcase {
         $quiz = $this->configured_quiz();
         $issued = invitation::generate($quiz->cmid, 0);
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertNull(invitation::get_management_details($quiz->cmid)['token']);
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertFalse(invitation::get_status($quiz->cmid)['canissue']);
         $quiz->presencial_enabled = 1;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
 
         $this->assertSame('disabled', invitation::get_status($quiz->cmid)['state']);
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
@@ -765,9 +806,11 @@ final class invitation_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = strtotime('2030-01-01 10:00:00 UTC');
-        $quiz->presencial_timeclose = strtotime('2030-01-01 20:00:00 UTC');
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = strtotime('2030-01-01 10:00:00 UTC');
+        $quiz->timeclose = strtotime('2030-01-01 20:00:00 UTC');
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 }
