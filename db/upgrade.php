@@ -227,5 +227,15 @@ function xmldb_quizaccess_presencial_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026113000, 'quizaccess', 'presencial');
     }
+    if ($oldversion < 2026120400) {
+        $table = new xmldb_table('quizaccess_presencial');
+        foreach (['timeopen', 'timeclose'] as $name) {
+            $field = new xmldb_field($name);
+            if ($dbman->field_exists($table, $field)) {
+                $dbman->drop_field($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 2026120400, 'quizaccess', 'presencial');
+    }
     return true;
 }

@@ -35,558 +35,120 @@ require_once($CFG->dirroot . '/mod/quiz/mod_form.php');
  */
 final class rule_test extends \advanced_testcase {
     /**
-     * Test that an unconfigured rule initially exposes the native quiz availability.
+     * The settings section only exposes the enable switch and its help.
      */
-    public function test_unconfigured_rule_uses_native_availability_as_initial_period(): void {
+    public function test_settings_form_only_exposes_enable_switch(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $quiz = $this->create_quiz();
+        $form = $this->createMock(\mod_quiz_mod_form::class);
+        $form->method('get_context')->willReturn(\context_module::instance($quiz->cmid));
+        $mform = new \MoodleQuickForm('quizsettings', 'post', '');
 
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
+        \quizaccess_presencial::add_settings_form_fields($form, $mform);
 
-        $this->assertEmpty($settings->presencial_enabled);
-        $this->assertEquals($quiz->timeopen, $settings->presencial_timeopen);
-        $this->assertEquals($quiz->timeclose, $settings->presencial_timeclose);
+        $this->assertTrue($mform->elementExists('presencial_enabled'));
+        $this->assertFalse($mform->elementExists('presencial_timeopen'));
+        $this->assertFalse($mform->elementExists('presencial_timeclose'));
+        $this->assertStringContainsString(
+            get_string('enable_help', 'quizaccess_presencial'),
+            $mform->toHtml(),
+        );
     }
 
     /**
-     * Test that saving an enabled configuration persists its authorization period.
+     * Native quiz dates are never rejected by the access rule.
      */
-    public function test_saving_enabled_configuration_persists_the_authorization_period(): void {
+    public function test_validation_preserves_native_errors_without_restricting_dates(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $quiz = $this->create_quiz();
-        [$start, $end] = $this->enable_configuration(
-            $quiz,
-            $quiz->timeopen + HOURSECS,
-            $quiz->timeclose - HOURSECS,
-        );
+        $form = $this->createMock(\mod_quiz_mod_form::class);
+        $form->method('get_context')->willReturn(\context_module::instance($quiz->cmid));
+        $form->method('get_instance')->willReturn($quiz->id);
+        foreach ([[0, 0], [0, 1], [1, 0], [1, 2], [200, 100]] as [$start, $end]) {
+            $this->assertSame(['name' => 'Existing error'], \quizaccess_presencial::validate_settings_form_fields(
+                ['name' => 'Existing error'],
+                ['presencial_enabled' => 1, 'timeopen' => $start, 'timeclose' => $end],
+                [],
+                $form,
+            ));
+        }
+    }
 
+    /**
+     * Only enablement is persisted and changes are audited.
+     */
+    public function test_enable_disable_and_reenable_are_audited(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $quiz = $this->create_quiz();
+        $this->assertEmpty(quiz_settings::create($quiz->id)->get_quiz()->presencial_enabled);
         $sink = $this->redirectEvents();
+        foreach ([1 => 'enabled', 0 => 'disabled'] as $enabled => $action) {
+            $quiz->presencial_enabled = $enabled;
+            \quizaccess_presencial::save_settings($quiz);
+            $this->assertEquals($enabled, quiz_settings::create($quiz->id)->get_quiz()->presencial_enabled);
+            $event = $sink->get_events()[0];
+            $this->assertInstanceOf(\quizaccess_presencial\event\configuration_updated::class, $event);
+            $this->assertSame($action, $event->other['action']);
+            $this->assertSame(['enabled' => (bool) $enabled], $event->other['current']);
+            $sink->clear();
+            \quizaccess_presencial::save_settings($quiz);
+            $this->assertEmpty($sink->get_events());
+        }
+        $quiz->presencial_enabled = 1;
         \quizaccess_presencial::save_settings($quiz);
-        $events = $sink->get_events();
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEquals(1, $settings->presencial_enabled);
-        $this->assertEquals($start, $settings->presencial_timeopen);
-        $this->assertEquals($end, $settings->presencial_timeclose);
-        $this->assertCount(1, $events);
-        $this->assertInstanceOf(\quizaccess_presencial\event\configuration_updated::class, $events[0]);
-        $this->assertSame('enabled', $events[0]->get_data()['other']['action']);
-        $this->assertSame(
-            ['enabled' => false, 'timeopen' => 0, 'timeclose' => 0],
-            $events[0]->get_data()['other']['previous'],
-        );
-        $this->assertSame(
-            ['enabled' => true, 'timeopen' => $start, 'timeclose' => $end],
-            $events[0]->get_data()['other']['current'],
-        );
+        $this->assertEquals(1, quiz_settings::create($quiz->id)->get_quiz()->presencial_enabled);
     }
 
     /**
-     * Test that initial configuration uses native availability for missing bounds.
+     * A closed quiz can enable the rule and reopening restores its effect.
      */
-    public function test_initial_configuration_copies_native_quiz_availability(): void {
+    public function test_closed_quiz_can_be_enabled_and_reopened(): void {
+        global $DB, $USER;
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $this->mock_clock_with_frozen(1_800_000_000);
+        $quiz = $this->create_quiz(1_799_990_000, 1_799_999_000);
+        $quiz->presencial_enabled = 1;
+        \quizaccess_presencial::save_settings($quiz);
+        $user = self::getDataGenerator()->create_user();
+        \quizaccess_presencial\local\delegation_manager::include_users($quiz->id, [$user->id], $USER->id);
+        $this->assertEquals(1, quiz_settings::create($quiz->id)->get_quiz()->presencial_enabled);
+        $this->assertFalse(\quizaccess_presencial\local\delegation_manager::is_active_applicator($quiz->id, $user->id));
+        $DB->set_field('quiz', 'timeclose', 1_800_003_600, ['id' => $quiz->id]);
+        \quizaccess_presencial::save_settings($quiz);
+        $this->assertTrue(\quizaccess_presencial\local\delegation_manager::is_active_applicator($quiz->id, $user->id));
+    }
+
+    /**
+     * A user without quiz management cannot change the enable switch.
+     */
+    public function test_user_without_management_cannot_change_configuration(): void {
         $this->resetAfterTest();
         $this->setAdminUser();
         $quiz = $this->create_quiz();
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 0;
-        $quiz->presencial_timeclose = 0;
-
         \quizaccess_presencial::save_settings($quiz);
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEquals($quiz->timeopen, $settings->presencial_timeopen);
-        $this->assertEquals($quiz->timeclose, $settings->presencial_timeclose);
-    }
-
-    /**
-     * Test that an initial configuration preserves submitted custom bounds.
-     */
-    public function test_initial_configuration_preserves_submitted_custom_authorization_period(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        $start = $quiz->timeopen + HOURSECS;
-        $end = $quiz->timeclose - HOURSECS;
-        $this->enable_configuration($quiz, $start, $end);
-
-        \quizaccess_presencial::save_settings($quiz);
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEquals($start, $settings->presencial_timeopen);
-        $this->assertEquals($end, $settings->presencial_timeclose);
-    }
-
-    /**
-     * Test that disabling and re-enabling the rule preserves a custom period.
-     */
-    public function test_disabling_and_reenabling_configuration_preserves_the_authorization_period(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        [$start, $end] = $this->enable_configuration(
-            $quiz,
-            $quiz->timeopen + HOURSECS,
-            $quiz->timeclose - HOURSECS,
-        );
-        \quizaccess_presencial::save_settings($quiz);
-
-        $quiz->presencial_enabled = 0;
-        $sink = $this->redirectEvents();
-        \quizaccess_presencial::save_settings($quiz);
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEmpty($settings->presencial_enabled);
-        $this->assertEquals($start, $settings->presencial_timeopen);
-        $this->assertEquals($end, $settings->presencial_timeclose);
-        $this->assertCount(1, $sink->get_events());
-        $this->assertSame('disabled', $sink->get_events()[0]->get_data()['other']['action']);
-        $this->assertSame(
-            ['enabled' => true, 'timeopen' => $start, 'timeclose' => $end],
-            $sink->get_events()[0]->get_data()['other']['previous'],
-        );
-        $this->assertSame(
-            ['enabled' => false, 'timeopen' => $start, 'timeclose' => $end],
-            $sink->get_events()[0]->get_data()['other']['current'],
-        );
-
-        $settings->coursemodule = $quiz->coursemodule;
-        $settings->presencial_enabled = 1;
-        $sink->clear();
-        \quizaccess_presencial::save_settings($settings);
-
-        $reenabledsettings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEquals(1, $reenabledsettings->presencial_enabled);
-        $this->assertEquals($start, $reenabledsettings->presencial_timeopen);
-        $this->assertEquals($end, $reenabledsettings->presencial_timeclose);
-        $this->assertSame('enabled', $sink->get_events()[0]->get_data()['other']['action']);
-        $this->assertSame(
-            ['enabled' => false, 'timeopen' => $start, 'timeclose' => $end],
-            $sink->get_events()[0]->get_data()['other']['previous'],
-        );
-        $this->assertSame(
-            ['enabled' => true, 'timeopen' => $start, 'timeclose' => $end],
-            $sink->get_events()[0]->get_data()['other']['current'],
-        );
-    }
-
-    /**
-     * Test that a user without quiz management capability cannot change settings.
-     */
-    public function test_user_without_quiz_management_capability_cannot_change_configuration(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        [, $end] = $this->enable_configuration($quiz);
-        \quizaccess_presencial::save_settings($quiz);
-
-        $user = self::getDataGenerator()->create_user();
-        $this->setUser($user);
+        $this->setUser(self::getDataGenerator()->create_user());
         $quiz->presencial_enabled = 0;
         \quizaccess_presencial::save_settings($quiz);
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEquals($end, $settings->presencial_timeclose);
+        $this->assertEquals(1, quiz_settings::create($quiz->id)->get_quiz()->presencial_enabled);
     }
 
     /**
-     * An opening is required, while a quiz without closing permits an unbounded release period.
-     */
-    public function test_validation_requires_opening_and_allows_no_closing(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz(0, 0);
-
-        $errors = $this->validate_configuration($quiz, 0, 0, $quiz->timeopen, $quiz->timeclose);
-
-        $this->assertArrayHasKey('presencial_timeopen', $errors);
-        $this->assertArrayNotHasKey('presencial_timeclose', $errors);
-        $this->assertEmpty($this->validate_configuration($quiz, time() - HOURSECS, 0, 0, 0));
-    }
-
-    /**
-     * Test that initial validation uses native availability for missing bounds.
-     */
-    public function test_initial_validation_uses_native_quiz_availability(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-
-        $errors = $this->validate_configuration(
-            $quiz,
-            0,
-            0,
-            $quiz->timeopen,
-            $quiz->timeclose,
-            true,
-        );
-
-        $this->assertEmpty($errors);
-    }
-
-    /**
-     * Test that the authorization period is ordered and ends in the future.
-     */
-    public function test_validation_requires_an_ordered_future_authorization_period(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        $now = time();
-
-        $orderederrors = $this->validate_configuration(
-            $quiz,
-            $now + (2 * HOURSECS),
-            $now + HOURSECS,
-            $quiz->timeopen,
-            $quiz->timeclose,
-        );
-        $pasterrors = $this->validate_configuration(
-            $quiz,
-            $now - (2 * HOURSECS),
-            $now - HOURSECS,
-            $now - (3 * HOURSECS),
-            $now + HOURSECS,
-        );
-
-        $this->assertArrayHasKey('presencial_timeclose', $orderederrors);
-        $this->assertArrayHasKey('presencial_timeclose', $pasterrors);
-    }
-
-    /**
-     * Test that editing an unrelated quiz setting preserves an expired period.
-     */
-    public function test_validation_allows_an_unchanged_expired_authorization_period(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $now = time();
-        $quiz = $this->create_quiz($now - (3 * HOURSECS), $now + HOURSECS);
-        $start = $now - (2 * HOURSECS);
-        $end = $now - HOURSECS;
-        $this->enable_configuration($quiz, $start, $end);
-        \quizaccess_presencial::save_settings($quiz);
-
-        $current = quiz_settings::create($quiz->id)->get_quiz();
-        $current->coursemodule = $quiz->coursemodule;
-
-        $errors = $this->validate_configuration(
-            $current,
-            $start,
-            $end,
-            $current->timeopen,
-            $current->timeclose,
-        );
-
-        $this->assertEmpty($errors);
-    }
-
-    /**
-     * Test that a valid period can be enabled after the quiz has opened.
-     */
-    public function test_validation_allows_enabling_after_quiz_opens(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        $now = time();
-
-        $errors = $this->validate_configuration(
-            $quiz,
-            $now - HOURSECS,
-            $now + HOURSECS,
-            $now - (2 * HOURSECS),
-            $now + (2 * HOURSECS),
-        );
-
-        $this->assertEmpty($errors);
-    }
-
-    /**
-     * Test that a proposed period is contained in native quiz availability.
-     */
-    public function test_validation_rejects_a_period_outside_quiz_availability(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        $now = time();
-
-        $errors = $this->validate_configuration(
-            $quiz,
-            $now + HOURSECS,
-            $now + (3 * HOURSECS),
-            $now + (2 * HOURSECS),
-            $now + (4 * HOURSECS),
-        );
-
-        $this->assertArrayHasKey('presencial_timeclose', $errors);
-    }
-
-    /**
-     * Test that native availability cannot exclude an already configured period.
-     */
-    public function test_validation_rejects_native_availability_changed_after_configuration(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        [$start, $end] = $this->enable_configuration($quiz);
-        \quizaccess_presencial::save_settings($quiz);
-
-        $errors = $this->validate_configuration($quiz, $start, $end, $start + 1, $quiz->timeclose);
-
-        $this->assertArrayHasKey('presencial_timeclose', $errors);
-    }
-
-    /**
-     * Test that disabling the rule does not allow quiz availability to exclude its saved period.
-     */
-    public function test_validation_rejects_availability_that_excludes_a_disabled_saved_period(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz(
-            strtotime('2030-01-01 08:00:00'),
-            strtotime('2030-01-01 22:00:00'),
-        );
-        [$start, $end] = $this->enable_configuration(
-            $quiz,
-            strtotime('2030-01-01 10:00:00'),
-            strtotime('2030-01-01 20:00:00'),
-        );
-        \quizaccess_presencial::save_settings($quiz);
-
-        $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
-
-        $errors = $this->validate_configuration(
-            $quiz,
-            $start,
-            $end,
-            $quiz->timeopen,
-            strtotime('2030-01-01 18:00:00'),
-            false,
-            false,
-        );
-
-        $this->assertArrayHasKey('presencial_timeclose', $errors);
-    }
-
-    /**
-     * Test that a disabled configuration can be adjusted before quiz availability is reduced.
-     */
-    public function test_disabled_configuration_can_be_adjusted_before_quiz_close_is_reduced(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz(
-            strtotime('2020-01-01 08:00:00'),
-            strtotime('2020-01-01 22:00:00'),
-        );
-        $start = strtotime('2020-01-01 10:00:00');
-        $originalend = strtotime('2020-01-01 20:00:00');
-        $adjustedend = strtotime('2020-01-01 18:00:00');
-        $this->enable_configuration($quiz, $start, $originalend);
-        \quizaccess_presencial::save_settings($quiz);
-
-        $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
-
-        $missingboundserrors = $this->validate_configuration(
-            $quiz,
-            0,
-            0,
-            $quiz->timeopen,
-            $quiz->timeclose,
-            false,
-            false,
-        );
-        $orderedperioderrors = $this->validate_configuration(
-            $quiz,
-            $originalend,
-            $adjustedend,
-            $quiz->timeopen,
-            $quiz->timeclose,
-            false,
-            false,
-        );
-        $outsideavailabilityerrors = $this->validate_configuration(
-            $quiz,
-            $start,
-            strtotime('2020-01-01 23:00:00'),
-            $quiz->timeopen,
-            $quiz->timeclose,
-            false,
-            false,
-        );
-        $this->assertArrayHasKey('presencial_timeopen', $missingboundserrors);
-        $this->assertArrayNotHasKey('presencial_timeclose', $missingboundserrors);
-        $unboundederrors = $this->validate_configuration(
-            $quiz,
-            $start,
-            0,
-            $quiz->timeopen,
-            $quiz->timeclose,
-            false,
-            false,
-        );
-        $this->assertArrayHasKey('presencial_timeclose', $unboundederrors);
-        $this->assertArrayHasKey('presencial_timeclose', $orderedperioderrors);
-        $this->assertArrayHasKey('presencial_timeclose', $outsideavailabilityerrors);
-
-        $errors = $this->validate_configuration(
-            $quiz,
-            $start,
-            $adjustedend,
-            $quiz->timeopen,
-            $adjustedend,
-            false,
-            false,
-        );
-        $this->assertEmpty($errors);
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $settings->coursemodule = $quiz->coursemodule;
-        $settings->presencial_enabled = 0;
-        $settings->presencial_timeopen = $start;
-        $settings->presencial_timeclose = $adjustedend;
-        \quizaccess_presencial::save_settings($settings);
-
-        $savedsettings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEmpty($savedsettings->presencial_enabled);
-        $this->assertEquals($start, $savedsettings->presencial_timeopen);
-        $this->assertEquals($adjustedend, $savedsettings->presencial_timeclose);
-
-        $errors = $this->validate_configuration(
-            $quiz,
-            $start,
-            $adjustedend,
-            $quiz->timeopen,
-            $adjustedend,
-            false,
-            false,
-        );
-        $this->assertEmpty($errors);
-    }
-
-    /**
-     * Test that saving a disabled unconfigured rule does not persist submitted bounds.
-     */
-    public function test_saving_a_disabled_unconfigured_rule_does_not_persist_bounds(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz(
-            strtotime('2020-01-01 08:00:00'),
-            strtotime('2020-01-01 22:00:00'),
-        );
-        $quiz->presencial_enabled = 0;
-        $quiz->presencial_timeopen = strtotime('2020-01-01 10:00:00');
-        $quiz->presencial_timeclose = strtotime('2020-01-01 18:00:00');
-        $sink = $this->redirectEvents();
-
-        \quizaccess_presencial::save_settings($quiz);
-
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEmpty($settings->presencial_enabled);
-        $this->assertEquals($quiz->timeopen, $settings->presencial_timeopen);
-        $this->assertEquals($quiz->timeclose, $settings->presencial_timeclose);
-        $this->assertEmpty($sink->get_events());
-    }
-
-    /**
-     * Test that changing a period persists replacement values and emits an event.
-     */
-    public function test_changing_authorization_period_persists_new_values_and_emits_event(): void {
-        $this->resetAfterTest();
-        $this->setAdminUser();
-        $quiz = $this->create_quiz();
-        [$oldstart, $oldend] = $this->enable_configuration($quiz);
-        \quizaccess_presencial::save_settings($quiz);
-
-        [$newstart, $newend] = $this->enable_configuration($quiz, time() + HOURSECS, time() + (3 * HOURSECS));
-        $sink = $this->redirectEvents();
-        \quizaccess_presencial::save_settings($quiz);
-
-        $event = $sink->get_events()[0];
-        $settings = quiz_settings::create($quiz->id)->get_quiz();
-        $this->assertEquals($newend, $settings->presencial_timeclose);
-        $this->assertInstanceOf(\quizaccess_presencial\event\configuration_updated::class, $event);
-        $this->assertSame('period_changed', $event->get_data()['other']['action']);
-        $this->assertSame(
-            ['enabled' => true, 'timeopen' => $oldstart, 'timeclose' => $oldend],
-            $event->get_data()['other']['previous'],
-        );
-        $this->assertSame(
-            ['enabled' => true, 'timeopen' => $newstart, 'timeclose' => $newend],
-            $event->get_data()['other']['current'],
-        );
-    }
-
-    /**
-     * Create a quiz record suitable for the rule lifecycle hooks.
-     *
-     * @param int|null $timeopen Native quiz availability start.
-     * @param int|null $timeclose Native quiz availability end.
+     * Create a quiz through Moodle's generator.
+     * @param int $start Native opening, or zero for none.
+     * @param int $end Native closing, or zero for none.
      * @return \stdClass Quiz record.
      */
-    private function create_quiz(?int $timeopen = null, ?int $timeclose = null): \stdClass {
+    private function create_quiz(int $start = 0, int $end = 0): \stdClass {
         $course = self::getDataGenerator()->create_course();
-        $quiz = self::getDataGenerator()->get_plugin_generator('mod_quiz')->create_instance([
-            'course' => $course->id,
-            'timeopen' => $timeopen ?? time() + HOURSECS,
-            'timeclose' => $timeclose ?? time() + (4 * HOURSECS),
+        $quiz = self::getDataGenerator()->create_module('quiz', [
+            'course' => $course->id, 'timeopen' => $start, 'timeclose' => $end,
         ]);
         $quiz->coursemodule = $quiz->cmid;
         return $quiz;
-    }
-
-    /**
-     * Enable a valid period on a quiz and return its bounds.
-     *
-     * @param \stdClass $quiz Quiz record.
-     * @param int|null $start Authorization period start.
-     * @param int|null $end Authorization period end.
-     * @return int[] Authorization period bounds.
-     */
-    private function enable_configuration(\stdClass $quiz, ?int $start = null, ?int $end = null): array {
-        $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = $start ?? time() + HOURSECS;
-        $quiz->presencial_timeclose = $end ?? time() + (2 * HOURSECS);
-        return [$quiz->presencial_timeopen, $quiz->presencial_timeclose];
-    }
-
-    /**
-     * Submit settings to the rule's public Moodle form validation boundary.
-     *
-     * @param \stdClass $quiz Quiz record.
-     * @param int $start Authorization period start.
-     * @param int $end Authorization period end.
-     * @param int $quizstart Native quiz availability start.
-     * @param int $quizend Native quiz availability end.
-     * @param bool $isnew Whether the quiz is being created.
-     * @param bool $enabled Whether the submitted configuration is enabled.
-     * @return array Validation errors indexed by form field.
-     */
-    private function validate_configuration(
-        \stdClass $quiz,
-        int $start,
-        int $end,
-        int $quizstart,
-        int $quizend,
-        bool $isnew = false,
-        bool $enabled = true,
-    ): array {
-        $form = $this->createMock(\mod_quiz_mod_form::class);
-        $form->method('get_context')->willReturn(\context_module::instance($quiz->coursemodule));
-        $form->method('get_instance')->willReturn($isnew ? null : $quiz->id);
-        $form->method('get_current')->willReturn($isnew ? null : $quiz);
-        return \quizaccess_presencial::validate_settings_form_fields(
-            [],
-            [
-                'presencial_enabled' => $enabled ? 1 : 0,
-                'presencial_timeopen' => $start,
-                'presencial_timeclose' => $end,
-                'timeopen' => $quizstart,
-                'timeclose' => $quizend,
-            ],
-            [],
-            $form,
-        );
     }
 }
