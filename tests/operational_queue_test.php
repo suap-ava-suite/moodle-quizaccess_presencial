@@ -24,6 +24,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 /**
  * Operational decisions exercised through the public application boundary.
@@ -551,7 +552,9 @@ final class operational_queue_test extends \advanced_testcase {
         $this->assertSame('rejected', $service->read_status($first->id, $student->id)->state);
         $this->setAdminUser();
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertSame('rejected', $service->get($first->id)->state);
         $this->assertSame('First decision.', $service->get($first->id)->rejectionreason);
         $this->assertSame('expired', $service->get($replacement->id)->state);
@@ -562,7 +565,9 @@ final class operational_queue_test extends \advanced_testcase {
         $this->assertCount(1, $expired);
         $this->assertSame($replacement->id, $expired[0]->objectid);
         $quiz->presencial_enabled = 1;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->setUser($operator);
         $this->assertSame(0, \quizaccess_presencial\local\operational_queue::get_page($quiz->cmid)['total']);
     }
@@ -738,9 +743,11 @@ final class operational_queue_test extends \advanced_testcase {
         $quiz = $generator->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_010_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = $generator->create_user();
         $operator = $generator->create_user();
         delegation_manager::include_users($quiz->id, [$operator->id], get_admin()->id, 'direct', 1_800_000_000);

@@ -20,6 +20,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 /**
  * QR authorization through the public request operations.
@@ -290,18 +291,20 @@ final class qr_authorization_test extends \advanced_testcase {
     }
 
     /**
-     * A still-pending request must not offer new codes once its authorization period ends.
+     * A still-pending request must not offer new codes once its quiz availability ends.
      */
     public function test_qr_issuance_stops_at_the_end_of_the_authorization_period(): void {
         [$request, $student, , $requests, $quiz] = $this->request_fixture();
-        $quiz->presencial_timeclose = 1_800_000_010;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_010;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->setUser($student);
         \quizaccess_presencial\local\qr_authorization::issue($request->id);
         \core\di::get(\core\clock::class)->bump(10);
         try {
             \quizaccess_presencial\local\qr_authorization::issue($request->id);
-            $this->fail('A closed authorization period must not issue another code.');
+            $this->fail('A closed quiz availability must not issue another code.');
         } catch (\moodle_exception $exception) {
             $this->assertSame('authorizationperiodinactive', $exception->errorcode);
         }
@@ -309,7 +312,7 @@ final class qr_authorization_test extends \advanced_testcase {
     }
 
     /**
-     * Create a request and delegated operator in an active authorization period.
+     * Create a request and delegated operator in an active quiz availability.
      *
      * @return array Request, student, operator, request service and quiz.
      */
@@ -322,9 +325,11 @@ final class qr_authorization_test extends \advanced_testcase {
         $quiz = $generator->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_010_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = $generator->create_user();
         $operator = $generator->create_user();
         \quizaccess_presencial\local\delegation_manager::include_users(
