@@ -423,7 +423,33 @@ final class invitation_test extends \advanced_testcase {
     }
 
     /**
-     * Shortening irreversibly caps expiry; extending the period requires a new secret.
+     * Course date shifts without module events must still expire invitations irreversibly.
+     */
+    public function test_scheduled_task_observes_closing_changes_without_module_events(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $clock = $this->mock_clock_with_frozen(strtotime('2030-01-01 09:00:00 UTC'));
+        $quiz = $this->configured_quiz();
+        $issued = invitation::generate($quiz->cmid, 0);
+        $closing = $clock->time() + MINSECS;
+        \shift_course_mod_dates('quiz', ['timeclose'], $closing - $quiz->timeclose, $quiz->course, $quiz->id);
+        $clock->set_to($closing);
+        $sink = $this->redirectEvents();
+        $task = new \quizaccess_presencial\task\expire_invitations();
+        $task->execute();
+        $task->execute();
+
+        $this->assertCount(1, $sink->get_events());
+        $this->assertSame('expired', $sink->get_events()[0]->get_data()['other']['action']);
+        \shift_course_mod_dates('quiz', ['timeclose'], DAYSECS, $quiz->course, $quiz->id);
+        $this->assertSame('expired', invitation::get_status($quiz->cmid)['state']);
+        $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
+        $this->assertNull(invitation::get_management_details($quiz->cmid)['token']);
+        $sink->close();
+    }
+
+    /**
+     * Invitations follow closing changes until expiry and cannot revive afterward.
      */
     public function test_invitation_follows_closing_changes_until_expiry(): void {
         $this->resetAfterTest();

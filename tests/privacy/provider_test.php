@@ -288,6 +288,7 @@ final class provider_test extends provider_testcase {
      * @dataProvider expired_erasure_scope_provider
      * @param string $scope Erasure scope.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('expired_erasure_scope_provider')]
     public function test_erasing_expired_invitation_clears_its_deadline(string $scope): void {
         $this->resetAfterTest();
         $clock = $this->mock_clock_with_frozen(strtotime('2030-01-01 09:00:00 UTC'));

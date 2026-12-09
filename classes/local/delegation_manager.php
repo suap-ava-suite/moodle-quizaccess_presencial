@@ -95,15 +95,13 @@ final class delegation_manager {
      * @return array Delegation record and whether it was created.
      */
     public static function accept_invitation(int $quizid, int $userid, ?int $now = null): array {
-        global $DB;
-
-        $result = quiz_lock::execute($quizid, function () use ($quizid, $userid, $now, $DB) {
+        $result = quiz_lock::execute($quizid, function () use ($quizid, $userid, $now) {
             $now ??= \core\di::get(\core\clock::class)->time();
             if (!self::is_eligible_user($userid)) {
                 return new \moodle_exception('ineligibleuser', 'quizaccess_presencial');
             }
             $configuration = quiz_availability::get_configuration((int) $quizid);
-            if (!$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
+            if (!$configuration || !$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
                 return new \moodle_exception('delegationperiodclosed', 'quizaccess_presencial');
             }
 

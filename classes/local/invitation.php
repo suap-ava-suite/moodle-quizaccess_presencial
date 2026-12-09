@@ -47,6 +47,9 @@ final class invitation {
         $quiz = $DB->get_record('quiz', ['id' => $cm->instance], 'id,name,course', MUST_EXIST);
         $course = $DB->get_record('course', ['id' => $cm->course], 'id,fullname', MUST_EXIST);
         $configuration = quiz_availability::get_configuration((int) $quiz->id);
+        if (!$configuration) {
+            throw new \moodle_exception('invitationinvalid', 'quizaccess_presencial');
+        }
         $record = $DB->get_record('quizaccess_presencial_invite', ['quizid' => $quiz->id], 'createdby', MUST_EXIST);
         $creatorfields = implode(',', array_merge(['id'], \core_user\fields::get_name_fields()));
         $creator = $DB->get_record('user', ['id' => $record->createdby], $creatorfields, MUST_EXIST);
@@ -79,7 +82,7 @@ final class invitation {
             $record = $DB->get_record('quizaccess_presencial_invite', ['quizid' => $cm->instance]);
             $configuration = quiz_availability::get_configuration((int) $cm->instance);
             self::reconcile($cm, $record ?: null, $configuration ?: null);
-            $valid = self::is_valid($cm, $record ?: null, $configuration ?: null, $token);
+            $valid = self::is_valid($record ?: null, $configuration ?: null, $token);
             if (!$valid) {
                 invitation_invalid::create(['context' => \context_module::instance($cm->id)])->trigger();
                 // Return the refusal so reconcile and its audit event can commit with the lock transaction.
@@ -115,7 +118,7 @@ final class invitation {
                 return new \moodle_exception('invitationstale', 'quizaccess_presencial');
             }
             self::reconcile($cm, $record ?: null, $configuration ?: null);
-            if (!self::can_issue($cm, $configuration ?: null)) {
+            if (!self::can_issue($configuration ?: null)) {
                 return new \moodle_exception('invitationunavailable', 'quizaccess_presencial');
             }
             $token = 'i1_' . bin2hex(random_bytes(32));
@@ -160,7 +163,7 @@ final class invitation {
             $record = $DB->get_record('quizaccess_presencial_invite', ['quizid' => $cm->instance]);
             $configuration = quiz_availability::get_configuration((int) $cm->instance);
             self::reconcile($cm, $record ?: null, $configuration ?: null);
-            return self::summary($cm, $record ?: null, $configuration ?: null);
+            return self::summary($record ?: null, $configuration ?: null);
         });
     }
 
@@ -184,7 +187,7 @@ final class invitation {
             $now = \core\di::get(\core\clock::class)->time();
             self::reconcile($cm, $record ?: null, $configuration ?: null, $now);
             $token = null;
-            $canissue = self::can_issue($cm, $configuration ?: null, $now);
+            $canissue = self::can_issue($configuration ?: null, $now);
             $copyreason = !$record || $record->state !== 'active' ? 'inactive' :
                 (!$canissue ? 'configuration' : (empty($record->tokenencrypted) ? 'legacy' : 'recoveryfailed'));
             if (
@@ -193,7 +196,7 @@ final class invitation {
             ) {
                 try {
                     $candidate = \core\encryption::decrypt($record->tokenencrypted);
-                    if (self::is_valid($cm, $record, $configuration ?: null, $candidate, $now)) {
+                    if (self::is_valid($record, $configuration ?: null, $candidate, $now)) {
                         $token = $candidate;
                         $copyreason = null;
                     }
@@ -209,7 +212,7 @@ final class invitation {
                     'other' => ['generation' => (int) $record->generation],
                 ])->trigger();
             }
-            return self::summary($cm, $record ?: null, $configuration ?: null, $now) + [
+            return self::summary($record ?: null, $configuration ?: null, $now) + [
                 'token' => $token,
                 'copylegacy' => $copyreason === 'legacy',
                 'copyreason' => $copyreason,
@@ -224,18 +227,17 @@ final class invitation {
     /**
      * Return the common management summary for reconciled records.
      *
-     * @param \stdClass $cm Course module.
      * @param \stdClass|null $record Invitation.
      * @param \stdClass|null $configuration Quiz configuration.
      * @param int|null $now Time used for the summary, or null for the current time.
      * @return array Management summary.
      */
-    private static function summary(\stdClass $cm, ?\stdClass $record, ?\stdClass $configuration, ?int $now = null): array {
+    private static function summary(?\stdClass $record, ?\stdClass $configuration, ?int $now = null): array {
         return [
             'state' => $record->state ?? 'none',
             'generation' => (int) ($record->generation ?? 0),
             'timeexpires' => (int) ($record->timeexpires ?? 0),
-            'canissue' => self::can_issue($cm, $configuration, $now),
+            'canissue' => self::can_issue($configuration, $now),
         ];
     }
 
@@ -257,7 +259,7 @@ final class invitation {
             $record = $DB->get_record('quizaccess_presencial_invite', ['quizid' => $cm->instance]);
             $configuration = quiz_availability::get_configuration((int) $cm->instance);
             self::reconcile($cm, $record ?: null, $configuration ?: null);
-            $valid = self::is_valid($cm, $record ?: null, $configuration ?: null, $token);
+            $valid = self::is_valid($record ?: null, $configuration ?: null, $token);
             if (!$valid) {
                 invitation_invalid::create(['context' => \context_module::instance($cm->id)])->trigger();
             }
@@ -336,7 +338,7 @@ final class invitation {
             }
             $configuration = quiz_availability::get_configuration((int) $cm->instance);
             self::reconcile($cm, $record, $configuration ?: null);
-            if ($record->state === 'active' && self::can_issue($cm, $configuration ?: null)) {
+            if ($record->state === 'active' && self::can_issue($configuration ?: null)) {
                 self::end_invitation($cm, $record, 'disabled');
             }
             // Keep the marker even for context-wide erasure so an old form cannot target a later invitation.
@@ -360,12 +362,15 @@ final class invitation {
     public static function expire_due(): void {
         global $DB;
 
-        $records = $DB->get_recordset_select(
-            'quizaccess_presencial_invite',
-            'state = :state AND timeexpires > 0 AND timeexpires <= :now',
-            ['state' => 'active', 'now' => \core\di::get(\core\clock::class)->time()],
-            '',
-            'id,quizid'
+        $now = \core\di::get(\core\clock::class)->time();
+        $records = $DB->get_recordset_sql(
+            "SELECT i.id, i.quizid
+               FROM {quizaccess_presencial_invite} i
+               JOIN {quiz} q ON q.id = i.quizid
+              WHERE i.state = :state
+                AND ((i.timeexpires > 0 AND i.timeexpires <= :now)
+                     OR (q.timeclose > 0 AND q.timeclose <= :quizclose))",
+            ['state' => 'active', 'now' => $now, 'quizclose' => $now],
         );
         try {
             foreach ($records as $record) {
@@ -454,12 +459,11 @@ final class invitation {
 
     /**
      * Determine whether a valid configuration can issue a new invitation.
-     * @param \stdClass $cm Course module.
      * @param \stdClass|null $configuration Configuration.
      * @param int|null $now Time used for validation.
      * @return bool Whether issuing is allowed, including before the start.
      */
-    private static function can_issue(\stdClass $cm, ?\stdClass $configuration, ?int $now = null): bool {
+    private static function can_issue(?\stdClass $configuration, ?int $now = null): bool {
         $now ??= \core\di::get(\core\clock::class)->time();
 
         if (
@@ -474,7 +478,6 @@ final class invitation {
     /**
      * Test whether a token still identifies the active invitation under its quiz lock.
      *
-     * @param \stdClass $cm Course module.
      * @param \stdClass|null $record Invitation record.
      * @param \stdClass|null $configuration Quiz configuration.
      * @param string $token Untrusted secret.
@@ -482,14 +485,13 @@ final class invitation {
      * @return bool Whether the token can be accepted.
      */
     private static function is_valid(
-        \stdClass $cm,
         ?\stdClass $record,
         ?\stdClass $configuration,
         string $token,
         ?int $now = null,
     ): bool {
         $now ??= \core\di::get(\core\clock::class)->time();
-        return $record && $record->state === 'active' && self::can_issue($cm, $configuration, $now)
+        return $record && $record->state === 'active' && self::can_issue($configuration, $now)
             && (!$record->timeexpires || $record->timeexpires > $now)
             && preg_match('/\Ai1_[0-9a-f]{64}\z/', $token)
             && hash_equals($record->tokenhash, self::derive($token));

@@ -36,10 +36,15 @@ final class observer {
      * @param course_module_updated $event Updated activity event.
      */
     public static function course_module_updated(course_module_updated $event): void {
-        if ($event->other['modulename'] !== 'quiz') {
+        global $DB;
+
+        if (($event->other['modulename'] ?? null) !== 'quiz') {
             return;
         }
         $quizid = (int) $event->other['instanceid'];
+        if (!$DB->record_exists('quizaccess_presencial', ['quizid' => $quizid])) {
+            return;
+        }
         quiz_lock::execute($quizid, function () use ($quizid, $event): void {
             invitation::synchronize_configuration((int) $event->objectid);
             (new release_request_service())->synchronize_quiz_availability($quizid);

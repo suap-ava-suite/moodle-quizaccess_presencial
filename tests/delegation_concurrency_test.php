@@ -19,6 +19,8 @@ namespace quizaccess_presencial;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\invitation;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\delegation_manager::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\invitation::class)]
 /**
  * Concurrent invitation acceptance and direct inclusion through independent connections.
  *
@@ -35,6 +37,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @dataProvider outer_operation_provider
      * @param string $outeroperation Operation performed inside the parent's outer transaction.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('outer_operation_provider')]
     public function test_concurrent_grants_preserve_one_delegation(string $outeroperation): void {
         global $CFG, $DB, $USER;
 
@@ -156,6 +159,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @param bool $switched Whether an administrator has switched to the temporary role.
      * @param bool $switchteacher Whether a non-administrator uses the switched role.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('delayed_inclusion_provider')]
     public function test_inclusion_rechecks_authority_after_lock_wait(
         bool $revoke,
         bool $othersession,
@@ -230,6 +234,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @dataProvider delayed_invitation_authority_provider
      * @param bool $revoke Whether the manager's role is revoked while waiting.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('delayed_invitation_authority_provider')]
     public function test_invitation_details_recheck_authority_after_lock_wait(bool $revoke): void {
         global $DB;
 
@@ -273,6 +278,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @param string $operation Requested operation.
      * @param bool $revoke Whether authority is revoked during the wait.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invitation_mutation_authority_provider')]
     public function test_invitation_mutation_rechecks_authority(string $operation, bool $revoke): void {
         global $DB;
 
@@ -373,6 +379,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @param bool $forced Whether config.php forces the administrator list.
      * @param bool $padded Whether config.php includes whitespace between administrator ids.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('administrator_provider')]
     public function test_administrator_list_is_rechecked_after_wait(bool $retainsrole, bool $forced, bool $padded = false): void {
         global $CFG;
 
@@ -449,6 +456,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @dataProvider temporary_authority_provider
      * @param string $change Authority change while the worker waits.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('temporary_authority_provider')]
     public function test_temporary_authority_is_revalidated_after_wait(string $change): void {
         global $DB;
 
@@ -512,6 +520,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @dataProvider session_actor_provider
      * @param bool $othersession Whether the actor differs from the current session user.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('session_actor_provider')]
     public function test_role_revoked_before_inclusion_is_not_temporary_authority(bool $othersession): void {
         $this->prepare_authority_test();
         $quiz = $this->create_authority_quiz();
@@ -551,6 +560,7 @@ final class delegation_concurrency_test extends \advanced_testcase {
      * @param int|null $defaultpermission Optional permission for the default user role.
      * @param bool $expected Whether management authority remains valid.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('switched_permission_provider')]
     public function test_switched_roles_use_current_precedence(
         int $coursepermission,
         int $modulepermission,

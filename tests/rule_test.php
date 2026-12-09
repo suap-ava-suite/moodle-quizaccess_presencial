@@ -22,6 +22,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 require_once($CFG->dirroot . '/mod/quiz/mod_form.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial::class)]
@@ -106,7 +107,7 @@ final class rule_test extends \advanced_testcase {
      * A closed quiz can enable the rule and reopening restores its effect.
      */
     public function test_closed_quiz_can_be_enabled_and_reopened(): void {
-        global $DB, $USER;
+        global $USER;
         $this->resetAfterTest();
         $this->setAdminUser();
         $this->mock_clock_with_frozen(1_800_000_000);
@@ -117,8 +118,10 @@ final class rule_test extends \advanced_testcase {
         \quizaccess_presencial\local\delegation_manager::include_users($quiz->id, [$user->id], $USER->id);
         $this->assertEquals(1, quiz_settings::create($quiz->id)->get_quiz()->presencial_enabled);
         $this->assertFalse(\quizaccess_presencial\local\delegation_manager::is_active_applicator($quiz->id, $user->id));
-        $DB->set_field('quiz', 'timeclose', 1_800_003_600, ['id' => $quiz->id]);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertTrue(\quizaccess_presencial\local\delegation_manager::is_active_applicator($quiz->id, $user->id));
     }
 

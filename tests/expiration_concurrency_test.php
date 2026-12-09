@@ -25,6 +25,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\release_request_service::class)]
 /**
  * Expiration stays irreversible across concurrent polling and configuration saves.
  *
@@ -118,6 +119,7 @@ final class expiration_concurrency_test extends \advanced_testcase {
      * @dataProvider request_states
      * @param string $state Initial request state.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('request_states')]
     public function test_poll_cannot_preserve_request_across_disablement(string $state): void {
         global $DB, $USER;
 

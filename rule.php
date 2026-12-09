@@ -179,8 +179,6 @@ class quizaccess_presencial extends access_rule_base {
      * @param \stdClass $quiz Quiz record and submitted settings.
      */
     public static function save_settings($quiz): void {
-        global $DB;
-
         $context = \context_module::instance($quiz->coursemodule);
         if (!has_capability('mod/quiz:manage', $context)) {
             return;

@@ -18,6 +18,7 @@ namespace quizaccess_presencial;
 
 use quizaccess_presencial\local\applicator_selector;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\applicator_selector::class)]
 /**
  * Applicator selector boundary tests.
  *

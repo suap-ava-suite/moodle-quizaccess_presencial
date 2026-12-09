@@ -30,6 +30,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\release_request_service::class)]
 /**
  * Tests for the release request application boundary.
  *
@@ -755,6 +756,7 @@ final class release_request_service_test extends \advanced_testcase {
      * @param string $firstreason First rejection explanation.
      * @param string $secondreason Competing rejection explanation.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('decision_races_provider')]
     public function test_concurrent_decisions_and_attempt_creation(
         string $first,
         string $second,
@@ -930,6 +932,7 @@ final class release_request_service_test extends \advanced_testcase {
      * @dataProvider confirmation_restrictions_provider
      * @param string $setting Native quiz setting changed by the competing connection.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('confirmation_restrictions_provider')]
     public function test_confirmation_rechecks_settings_after_waiting(string $setting): void {
         global $CFG, $DB;
 

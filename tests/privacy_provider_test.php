@@ -29,6 +29,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\privacy\provider::class)]
 /**
  * Privacy API boundary tests for delegations, invitations, and release requests.
  *

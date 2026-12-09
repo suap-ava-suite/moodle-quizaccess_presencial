@@ -24,6 +24,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\delegation_manager::class)]
 /**
  * Public delegation application boundary tests.
  *
@@ -33,6 +34,26 @@ require_once($CFG->dirroot . '/mod/quiz/lib.php');
  * @covers     \quizaccess_presencial\local\delegation_manager
  */
 final class delegation_manager_test extends \advanced_testcase {
+    /**
+     * Invitation acceptance refuses a quiz with no in-person release configuration.
+     */
+    public function test_invitation_acceptance_requires_a_configuration(): void {
+        $this->resetAfterTest();
+        $this->setAdminUser();
+        $generator = self::getDataGenerator();
+        $course = $generator->create_course();
+        $quiz = $generator->create_module('quiz', ['course' => $course->id]);
+        $user = $generator->create_user();
+
+        try {
+            delegation_manager::accept_invitation($quiz->id, $user->id);
+            $this->fail('An unconfigured quiz must refuse invitation acceptance.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('delegationperiodclosed', $exception->errorcode);
+        }
+        $this->assertEmpty(delegation_manager::list_current($quiz->id));
+    }
+
     /**
      * Direct inclusion creates delegations without Moodle enrolments or roles.
      */

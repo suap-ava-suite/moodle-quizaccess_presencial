@@ -22,6 +22,7 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\qr_authorization::class)]
 /**
  * QR authorization through the public request operations.
  *
@@ -189,6 +190,7 @@ final class qr_authorization_test extends \advanced_testcase {
      * @param int $elapsed Time elapsed while authorization waits.
      * @param bool $reuse Whether the student reuses the request before committing.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('concurrent_request_provider')]
     public function test_qr_authorization_waits_safely_for_concurrent_requests(int $elapsed, bool $reuse): void {
         global $CFG, $DB;
 
@@ -293,7 +295,7 @@ final class qr_authorization_test extends \advanced_testcase {
     /**
      * A still-pending request must not offer new codes once its quiz availability ends.
      */
-    public function test_qr_issuance_stops_at_the_end_of_the_authorization_period(): void {
+    public function test_qr_issuance_stops_at_the_end_of_the_quiz_availability(): void {
         [$request, $student, , $requests, $quiz] = $this->request_fixture();
         $quiz->timeclose = 1_800_000_010;
         $quiz->instance = $quiz->id;
@@ -309,6 +311,48 @@ final class qr_authorization_test extends \advanced_testcase {
             $this->assertSame('authorizationperiodinactive', $exception->errorcode);
         }
         $this->assertSame('pending', $requests->get($request->id)->state);
+    }
+
+    /**
+     * Reading a valid code outside quiz availability must leave the request unauthorized.
+     *
+     * @dataProvider inactive_availability_provider
+     * @param bool $beforeopening Whether the quiz is postponed instead of reaching its closing.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('inactive_availability_provider')]
+    public function test_qr_authorization_requires_active_quiz_availability(bool $beforeopening): void {
+        [$request, $student, $operator, $requests, $quiz] = $this->request_fixture();
+        $clock = \core\di::get(\core\clock::class);
+        if (!$beforeopening) {
+            $quiz->timeclose = $clock->time() + 10;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
+        }
+        $this->setUser($student);
+        $token = \quizaccess_presencial\local\qr_authorization::issue($request->id);
+        $this->setAdminUser();
+        if ($beforeopening) {
+            \shift_course_mod_dates('quiz', ['timeopen'], $clock->time() + 10 - $quiz->timeopen, $quiz->course, $quiz->id);
+        } else {
+            $clock->bump(10);
+        }
+        $this->setUser($operator);
+        try {
+            \quizaccess_presencial\local\qr_authorization::authorize($request->id, $token);
+            $this->fail('A QR code must not authorize outside quiz availability.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('authorizationperiodinactive', $exception->errorcode);
+        }
+        $this->assertSame('pending', $requests->get($request->id)->state);
+    }
+
+    /**
+     * Both boundaries must refuse otherwise valid codes.
+     *
+     * @return array Inactive availability scenarios.
+     */
+    public static function inactive_availability_provider(): array {
+        return ['before opening' => [true], 'at closing' => [false]];
     }
 
     /**

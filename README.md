@@ -110,7 +110,7 @@ Mantenha a mesma porta nos comandos seguintes. Alterar a variável de senha depo
 instalação não altera a senha da conta existente.
 
 No navegador, é possível testar as configurações administrativas, a ativação por
-Questionário, o preenchimento e a validação das datas, a preservação do período, a equipe
+Questionário, o uso da disponibilidade nativa do Questionário, a equipe
 de aplicação, o Convite e a jornada de Solicitação/espera.
 As configurações globais estão em
 <http://localhost:8085/admin/settings.php?section=modsettingsquizcatpresencial>.
