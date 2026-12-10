@@ -79,16 +79,13 @@ final class qr_authorization {
         try {
             $result = quiz_lock::execute($request->quizid, function () use ($DB, $service, $request, $requestid, $token) {
                 // Match request creation: configuration before request, then validate time.
-                $configuration = quiz_availability::get_configuration($request->quizid, true);
+                quiz_availability::get_configuration($request->quizid, true);
                 $record = $DB->get_record_sql(
                     'SELECT * FROM {quizaccess_presencial_req} WHERE id = :id FOR UPDATE',
                     ['id' => $requestid],
                     MUST_EXIST
                 );
                 $now = \core\di::get(\core\clock::class)->time();
-                if (!quiz_availability::is_active($configuration, $now)) {
-                    return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
-                }
                 if (
                     !preg_match('/^q1_[0-9a-f]{64}$/D', $token) || empty($record->qrtokenhash) ||
                         !hash_equals($record->qrtokenhash, self::hash($token)) ||
