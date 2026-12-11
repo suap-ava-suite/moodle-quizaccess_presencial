@@ -68,16 +68,13 @@ final class release_request_service {
 
         // Lock the quiz before its configuration, matching configuration changes and expiration.
         // The outer transaction retains both locks until all request transitions commit.
-        $configuration = quiz_lock::execute($quizid, fn() => $DB->get_record_sql(
-            'SELECT * FROM {quizaccess_presencial} WHERE quizid = :quizid FOR UPDATE',
-            ['quizid' => $quizid],
-        ));
+        $configuration = quiz_lock::execute($quizid, fn() => quiz_availability::get_configuration((int) $quizid, true));
         $now = $this->clock->time();
         if (!$configuration || empty($configuration->enabled)) {
             throw new \moodle_exception('ruleisdisabled', 'quizaccess_presencial');
         }
 
-        if (authorization_period::has_ended($configuration, $now)) {
+        if (quiz_availability::has_ended($configuration, $now)) {
             $this->expire_for_quiz($quizid);
             $tx->allow_commit();
             throw new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
@@ -138,7 +135,7 @@ final class release_request_service {
             'state' => release_request::STATE_PENDING,
             'active' => 1,
             'timecreated' => $now,
-            'expiresat' => authorization_period::limit_deadline($now + $validity * MINSECS, (int) $configuration->timeclose),
+            'expiresat' => quiz_availability::limit_deadline($now + $validity * MINSECS, (int) $configuration->timeclose),
             'timemodified' => $now,
         ]);
         $createdid = (int) $id;
@@ -250,10 +247,7 @@ final class release_request_service {
             $cm = get_coursemodule_from_instance('quiz', $existing->quizid, 0, false, MUST_EXIST);
             $context = \context_module::instance($cm->id);
             // Use the same configuration/request lock order as request creation.
-            $configuration = $DB->get_record_sql(
-                'SELECT * FROM {quizaccess_presencial} WHERE quizid = :quizid FOR UPDATE',
-                ['quizid' => $existing->quizid],
-            );
+            $configuration = quiz_availability::get_configuration((int) $existing->quizid, true);
             $record = $DB->get_record_sql(
                 'SELECT * FROM {quizaccess_presencial_req} WHERE id = :id FOR UPDATE',
                 ['id' => $requestid],
@@ -270,8 +264,8 @@ final class release_request_service {
             ) {
                 return new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
-            if (!authorization_period::is_active($configuration ?: null, $now)) {
-                if (!$configuration || !$configuration->enabled || authorization_period::has_ended($configuration, $now)) {
+            if (!quiz_availability::is_active($configuration ?: null, $now)) {
+                if (!$configuration || !$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
                     $this->expire_for_quiz($existing->quizid);
                 }
                 return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
@@ -299,10 +293,14 @@ final class release_request_service {
             }
             if ($state === release_request::STATE_AUTHORIZED) {
                 $validity = (int) get_config('quizaccess_presencial', 'authorisationvalidity');
-                $record->expiresat = authorization_period::limit_deadline(
+                $record->expiresat = quiz_availability::limit_deadline(
                     $now + ($validity > 0 ? $validity : 5) * MINSECS,
                     (int) $configuration->timeclose,
                 );
+            }
+            if ($state === release_request::STATE_REJECTED) {
+                // A rejection remains revisable until the native closing, without an administrative timeout.
+                $record->expiresat = (int) $configuration->timeclose;
             }
             $record->rejectionreason = $reason;
             $this->transition($record, $state, $now);
@@ -367,10 +365,7 @@ final class release_request_service {
         return quiz_lock::execute($request->quizid, function () use ($request, $DB, $USER) {
             $quizobj = \mod_quiz\quiz_settings::create($request->quizid, $USER->id);
             require_capability('mod/quiz:attempt', $quizobj->get_context());
-            $configuration = $DB->get_record_sql(
-                'SELECT * FROM {quizaccess_presencial} WHERE quizid = :quizid FOR UPDATE',
-                ['quizid' => $request->quizid],
-            );
+            $configuration = quiz_availability::get_configuration((int) $request->quizid, true);
             $record = $DB->get_record_sql(
                 'SELECT * FROM {quizaccess_presencial_req} WHERE id = :id FOR UPDATE',
                 ['id' => $request->id],
@@ -387,14 +382,14 @@ final class release_request_service {
             ) {
                 return null;
             }
-            if ((int) $record->expiresat <= $now || authorization_period::has_ended($configuration, $now)) {
+            if ((int) $record->expiresat <= $now || quiz_availability::has_ended($configuration, $now)) {
                 $this->transition($record, release_request::STATE_EXPIRED, $now);
                 $this->trigger_expired($request->id);
                 return null;
             }
 
             // Recheck Moodle access after lock waits, before consuming any authorization.
-            $accessmanager = $quizobj->get_access_manager(time());
+            $accessmanager = $quizobj->get_access_manager($now);
             [$currentid, $attemptnumber, $lastattempt, $messages] =
                 quiz_validate_new_attempt($quizobj, $accessmanager, false, -1, false);
             if ($messages) {
@@ -431,8 +426,8 @@ final class release_request_service {
         global $DB;
         return quiz_lock::execute($quizid, function () use ($quizid, $userid, $attemptnumber, $DB): bool {
             $now = $this->clock->time();
-            $configuration = $DB->get_record('quizaccess_presencial', ['quizid' => $quizid]);
-            if (!$configuration || !$configuration->enabled || authorization_period::has_ended($configuration, $now)) {
+            $configuration = quiz_availability::get_configuration((int) $quizid);
+            if (!$configuration || !$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
                 $this->expire_for_quiz($quizid);
                 return false;
             }
@@ -516,9 +511,10 @@ final class release_request_service {
         $ids = $DB->get_fieldset_sql(
             "SELECT r.id FROM {quizaccess_presencial_req} r
               JOIN {quizaccess_presencial} p ON p.quizid = r.quizid
+              JOIN {quiz} q ON q.id = r.quizid
              WHERE r.active = 1 AND (
                  (r.state {$statesql} AND r.expiresat <= :now)
-                 OR (r.state <> :starting AND (p.enabled = 0 OR (p.timeclose > 0 AND p.timeclose <= :periodend)))
+                 OR (r.state <> :starting AND (p.enabled = 0 OR (q.timeclose > 0 AND q.timeclose <= :periodend)))
              )",
             array_merge($stateparams, [
                 'now' => $now, 'starting' => release_request::STATE_STARTING, 'periodend' => $now,
@@ -531,6 +527,40 @@ final class release_request_service {
             }
         }
         return $expired;
+    }
+
+    /**
+     * Reconcile actionable requests after Moodle saves native availability or enablement.
+     *
+     * @param int $quizid Quiz identifier.
+     */
+    public function synchronize_quiz_availability(int $quizid): void {
+        global $DB;
+
+        quiz_lock::execute($quizid, function () use ($quizid, $DB): void {
+            $now = $this->clock->time();
+            $configuration = quiz_availability::get_configuration($quizid);
+            if (!quiz_availability::is_active($configuration, $now)) {
+                $this->expire_for_quiz($quizid);
+                return;
+            }
+            $records = $DB->get_records('quizaccess_presencial_req', ['quizid' => $quizid, 'active' => 1]);
+            foreach ($records as $record) {
+                if ($record->state === release_request::STATE_STARTING) {
+                    continue;
+                }
+                if ($record->expiresat && (int) $record->expiresat <= $now) {
+                    $this->expire_one((int) $record->id, true);
+                    continue;
+                }
+                $expiry = $record->state === release_request::STATE_REJECTED
+                    ? (int) $configuration->timeclose
+                    : quiz_availability::limit_deadline((int) $record->expiresat, (int) $configuration->timeclose);
+                if ($expiry !== (int) $record->expiresat) {
+                    $DB->set_field('quizaccess_presencial_req', 'expiresat', $expiry, ['id' => $record->id]);
+                }
+            }
+        });
     }
 
     /**
@@ -659,10 +689,10 @@ final class release_request_service {
                     ['id' => $requestid],
                 );
                 $configuration = $record
-                    ? $DB->get_record('quizaccess_presencial', ['quizid' => $record->quizid]) : false;
+                    ? quiz_availability::get_configuration((int) $record->quizid) : false;
                 $now = $this->clock->time();
                 $force = $force || !$configuration || !$configuration->enabled ||
-                    authorization_period::has_ended($configuration, $now);
+                    quiz_availability::has_ended($configuration, $now);
                 if ($record && $record->state === release_request::STATE_STARTING) {
                     // An abandoned claim still expires by its own lease, even after disablement.
                     $force = false;

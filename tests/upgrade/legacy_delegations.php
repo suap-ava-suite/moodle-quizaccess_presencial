@@ -35,6 +35,7 @@ if (!$root || !is_file($root . '/config.php')) {
 define('CLI_SCRIPT', true);
 require($root . '/config.php');
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 require_once($CFG->libdir . '/testing/classes/frozen_clock.php');
 \core\session\manager::set_user(get_admin());
 $version = (int) get_config('quizaccess_presencial', 'version');
@@ -124,9 +125,11 @@ if ($argv[1] === 'create') {
         throw new RuntimeException('The upgrade did not preserve exactly the latest unrevoked grants.');
     }
     $quiz->presencial_enabled = 1;
-    $quiz->presencial_timeopen = $clock->time() - HOURSECS;
-    $quiz->presencial_timeclose = $clock->time() + HOURSECS;
-    \quizaccess_presencial::save_settings($quiz);
+    $quiz->timeopen = $clock->time() - HOURSECS;
+    $quiz->timeclose = $clock->time() + HOURSECS;
+    $quiz->instance = $quiz->id;
+    $quiz->quizpassword = $quiz->password;
+    quiz_update_instance($quiz, null);
     foreach ([$state->replaced, $state->undated] as $delegation) {
         if (!$manager::is_active_applicator($quiz->id, $delegation->userid)) {
             throw new RuntimeException('Reenabling should recover the migrated grant.');
@@ -154,9 +157,11 @@ if ($argv[1] === 'create') {
             throw new RuntimeException('Only an expired grant from the unchanged period should survive the upgrade.');
         }
         $application->quiz->presencial_enabled = 1;
-        $application->quiz->presencial_timeopen = $clock->time() - HOURSECS;
-        $application->quiz->presencial_timeclose = $clock->time() + HOURSECS;
-        \quizaccess_presencial::save_settings($application->quiz);
+        $application->quiz->timeopen = $clock->time() - HOURSECS;
+        $application->quiz->timeclose = $clock->time() + HOURSECS;
+        $application->quiz->instance = $application->quiz->id;
+        $application->quiz->quizpassword = $application->quiz->password;
+        quiz_update_instance($application->quiz, null);
         if ($manager::is_active_applicator($application->quiz->id, $application->delegation->userid) !== $restored) {
             throw new RuntimeException('Reopening should recover only the team preserved by the migration.');
         }

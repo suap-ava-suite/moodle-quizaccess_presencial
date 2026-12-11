@@ -18,6 +18,7 @@ namespace quizaccess_presencial;
 
 use quizaccess_presencial\local\attempt_start_guard;
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\attempt_start_guard::class)]
 /**
  * Tests for the attempt-start lock boundary.
  *

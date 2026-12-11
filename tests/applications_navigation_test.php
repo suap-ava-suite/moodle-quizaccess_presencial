@@ -21,6 +21,7 @@ use quizaccess_presencial\local\delegation_manager;
 defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(hook_callbacks::class)]
 /**
@@ -50,9 +51,11 @@ final class applications_navigation_test extends \advanced_testcase {
         $quiz = $generator->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() + ($state === 'future' ? HOURSECS : -HOURSECS);
-        $quiz->presencial_timeclose = $state === 'unbounded' ? 0 : time() + (2 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() + ($state === 'future' ? HOURSECS : -HOURSECS);
+        $quiz->timeclose = $state === 'unbounded' ? 0 : time() + (2 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $user = $generator->create_user();
         if ($state === 'teacher') {
             $generator->enrol_user($user->id, $course->id, 'editingteacher');
@@ -64,11 +67,13 @@ final class applications_navigation_test extends \advanced_testcase {
         }
         if ($state === 'disabled') {
             $quiz->presencial_enabled = 0;
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
         }
         $this->setUser($user);
         if ($state === 'expired') {
-            $this->mock_clock_with_frozen((int) $quiz->presencial_timeclose);
+            $this->mock_clock_with_frozen((int) $quiz->timeclose);
         } else if ($state === 'suspended') {
             user_update_user((object) ['id' => $user->id, 'suspended' => 1]);
         }

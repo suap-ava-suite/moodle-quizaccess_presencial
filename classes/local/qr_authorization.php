@@ -35,14 +35,14 @@ final class qr_authorization {
         $service = new release_request_service();
         $request = $service->get($requestid);
         $result = quiz_lock::execute($request->quizid, function () use ($DB, $USER, $request, $requestid) {
-            $configuration = self::lock_configuration($request->quizid);
+            $configuration = quiz_availability::get_configuration($request->quizid, true);
             $record = $DB->get_record_sql(
                 'SELECT * FROM {quizaccess_presencial_req} WHERE id = :id FOR UPDATE',
                 ['id' => $requestid],
                 MUST_EXIST
             );
             $now = \core\di::get(\core\clock::class)->time();
-            if (!authorization_period::is_active($configuration, $now)) {
+            if (!quiz_availability::is_active($configuration, $now)) {
                 return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
             }
             if ((int) $record->userid !== (int) $USER->id || !self::revisable($record, $now)) {
@@ -79,7 +79,7 @@ final class qr_authorization {
         try {
             $result = quiz_lock::execute($request->quizid, function () use ($DB, $service, $request, $requestid, $token) {
                 // Match request creation: configuration before request, then validate time.
-                self::lock_configuration($request->quizid);
+                quiz_availability::get_configuration($request->quizid, true);
                 $record = $DB->get_record_sql(
                     'SELECT * FROM {quizaccess_presencial_req} WHERE id = :id FOR UPDATE',
                     ['id' => $requestid],
@@ -126,20 +126,6 @@ final class qr_authorization {
             throw new \moodle_exception('qrinvalid', 'quizaccess_presencial');
         }
         return $result;
-    }
-
-    /**
-     * Lock the configuration before any request row, matching request creation and decisions.
-     *
-     * @param int $quizid Quiz identifier.
-     * @return \stdClass|null Current configuration, if any.
-     */
-    private static function lock_configuration(int $quizid): ?\stdClass {
-        global $DB;
-        return $DB->get_record_sql(
-            'SELECT * FROM {quizaccess_presencial} WHERE quizid = :quizid FOR UPDATE',
-            ['quizid' => $quizid],
-        ) ?: null;
     }
 
     /**

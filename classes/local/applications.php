@@ -71,7 +71,7 @@ final class applications {
                JOIN {course_modules} cm ON cm.instance = q.id AND cm.course = c.id
                JOIN {modules} m ON m.id = cm.module AND m.name = :modulename
                JOIN {context} ctx ON ctx.instanceid = cm.id AND ctx.contextlevel = :contextlevel
-              WHERE p.enabled = 1 AND (p.timeclose = 0 OR p.timeclose > :now) AND cm.deletioninprogress = 0";
+              WHERE p.enabled = 1 AND (q.timeclose = 0 OR q.timeclose > :now) AND cm.deletioninprogress = 0";
         return [$from, $delegated, [
             'modulename' => 'quiz',
             'contextlevel' => CONTEXT_MODULE,
@@ -133,9 +133,9 @@ final class applications {
         [$insql, $inparams] = $DB->get_in_or_equal($quizids, SQL_PARAMS_NAMED, 'applicationquiz');
         $records = $DB->get_records_sql(
             "SELECT q.id AS quizid, cm.id AS cmid, c.id AS courseid,
-                    c.fullname AS coursename, q.name AS quizname, p.timeopen, p.timeclose,
+                    c.fullname AS coursename, q.name AS quizname, q.timeopen, q.timeclose,
                     CASE WHEN {$delegated} THEN 1 ELSE 0 END AS delegated {$from} AND q.id {$insql}
-           ORDER BY p.timeopen ASC, q.id ASC",
+           ORDER BY q.timeopen ASC, q.id ASC",
             array_merge($params, $inparams),
             $page * $pagesize,
             $pagesize,

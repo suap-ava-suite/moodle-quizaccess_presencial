@@ -17,13 +17,23 @@
 namespace quizaccess_presencial\output;
 
 /**
- * Shared presentation of the authorization period.
+ * Shared presentation of the quiz availability.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-final class authorization_period {
+final class quiz_availability {
+    /**
+     * Format an opening date or the absence of an opening bound.
+     *
+     * @param int $timeopen Opening timestamp, or zero for no opening.
+     * @return string Localized opening date or label.
+     */
+    public static function format_opening(int $timeopen): string {
+        return $timeopen ? userdate($timeopen) : get_string('applicationnoopening', 'quizaccess_presencial');
+    }
+
     /**
      * Format a closing date or the absence of a closing bound.
      *

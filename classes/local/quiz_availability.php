@@ -17,24 +17,29 @@
 namespace quizaccess_presencial\local;
 
 /**
- * Validates the configured period in which in-person releases can be granted.
+ * Native quiz availability for in-person release operations.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-final class authorization_period {
+final class quiz_availability {
     /**
-     * Distinguish a new period from a correction to an ongoing period's start.
+     * Load the enable switch together with the current native quiz availability.
      *
-     * @param \stdClass $previous Previous configuration.
-     * @param \stdClass $current Proposed configuration.
-     * @param int $now Current timestamp.
-     * @return bool Whether the transition ends the previous requests and invitation.
+     * @param int $quizid Quiz identifier.
+     * @param bool $lock Whether the caller needs a row lock inside a transaction.
+     * @return \stdClass|null Configuration with the native opening and closing.
      */
-    public static function starts_new_period(\stdClass $previous, \stdClass $current, int $now): bool {
-        return (int) $previous->timeopen !== (int) $current->timeopen &&
-            ((int) $current->timeopen > $now || self::has_ended($previous, $now));
+    public static function get_configuration(int $quizid, bool $lock = false): ?\stdClass {
+        global $DB;
+        return $DB->get_record_sql(
+            'SELECT p.*, q.timeopen, q.timeclose
+               FROM {quizaccess_presencial} p
+               JOIN {quiz} q ON q.id = p.quizid
+              WHERE p.quizid = :quizid' . ($lock ? ' FOR UPDATE' : ''),
+            ['quizid' => $quizid],
+        ) ?: null;
     }
 
     /**
@@ -42,7 +47,7 @@ final class authorization_period {
      *
      * @param \stdClass|null $configuration Current quiz configuration.
      * @param int $now Current Unix time.
-     * @return bool Whether the authorization period is active.
+     * @return bool Whether the quiz availability is active.
      */
     public static function is_active(?\stdClass $configuration, int $now): bool {
         return $configuration && !empty($configuration->enabled) &&
@@ -73,49 +78,5 @@ final class authorization_period {
             return $end;
         }
         return $end ? min($deadline, $end) : $deadline;
-    }
-
-    /**
-     * Validate a proposed authorization period against quiz availability.
-     *
-     * @param bool $enabled Whether the rule is enabled.
-     * @param int $start Proposed authorization period start.
-     * @param int $end Proposed authorization period end.
-     * @param int $quizstart Native quiz availability start.
-     * @param int $quizend Native quiz availability end.
-     * @param int $now Current time.
-     * @param bool $requirefuture Whether the period must end in the future.
-     * @return array Validation errors indexed by form field.
-     */
-    public static function validate(
-        bool $enabled,
-        int $start,
-        int $end,
-        int $quizstart,
-        int $quizend,
-        int $now,
-        bool $requirefuture,
-    ): array {
-        if (!$enabled) {
-            return [];
-        }
-
-        $errors = [];
-        if (!$start) {
-            $errors['presencial_timeopen'] = 'authorizationperiodstartrequired';
-        }
-        if ($errors) {
-            return $errors;
-        }
-        if ($end && $end <= $start) {
-            $errors['presencial_timeclose'] = 'authorizationperiodordered';
-        }
-        if ($requirefuture && $end && $end <= $now) {
-            $errors['presencial_timeclose'] = 'authorizationperiodfuture';
-        }
-        if (($quizstart && $start < $quizstart) || ($quizend && (!$end || $end > $quizend))) {
-            $errors['presencial_timeclose'] = 'authorizationperiodavailability';
-        }
-        return $errors;
     }
 }

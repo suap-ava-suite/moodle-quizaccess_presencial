@@ -35,6 +35,7 @@ $params = json_decode(fgets(STDIN), true, 512, JSON_THROW_ON_ERROR);
 require_once($CFG->dirroot . '/lib/testing/classes/frozen_clock.php');
 \core\di::set(\core\clock::class, new \frozen_clock(1_800_000_000));
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 $sink = \phpunit_util::start_event_redirection();
 echo json_encode(['connectionid' => (int) $DB->get_field_sql('SELECT pg_backend_pid()')]) . "\n";
 fflush(STDOUT);
@@ -47,9 +48,13 @@ if ($params['operation'] === 'status') {
 } else {
     $quiz = (object) $params['quiz'];
     $quiz->presencial_enabled = 0;
-    \quizaccess_presencial::save_settings($quiz);
+    $quiz->instance = $quiz->id;
+    $quiz->quizpassword = $quiz->password;
+    \quiz_update_instance($quiz, null);
     $quiz->presencial_enabled = 1;
-    \quizaccess_presencial::save_settings($quiz);
+    $quiz->instance = $quiz->id;
+    $quiz->quizpassword = $quiz->password;
+    \quiz_update_instance($quiz, null);
 }
 $events = array_filter($sink->get_events(), static fn($event): bool =>
     $event instanceof \quizaccess_presencial\event\request_expired && $event->objectid == ($params['requestid'] ?? 0));

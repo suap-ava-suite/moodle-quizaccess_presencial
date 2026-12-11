@@ -23,6 +23,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(invitation::class)]
 /**
@@ -58,7 +59,7 @@ final class invitation_acceptance_test extends \advanced_testcase {
         $this->assertTrue(delegation_manager::is_active_applicator(
             $quiz->id,
             $applicator->id,
-            $quiz->presencial_timeopen,
+            $quiz->timeopen,
         ));
         $events = array_values(array_filter($sink->get_events(), static fn($event): bool =>
             $event instanceof \quizaccess_presencial\event\delegation_created));
@@ -81,8 +82,8 @@ final class invitation_acceptance_test extends \advanced_testcase {
 
         $this->assertSame(['course', 'quiz', 'timeopen', 'timeclose', 'teacher'], array_keys($details));
         $this->assertSame('Ada Teacher', $details['teacher']);
-        $this->assertSame($quiz->presencial_timeopen, $details['timeopen']);
-        $this->assertSame($quiz->presencial_timeclose, $details['timeclose']);
+        $this->assertSame($quiz->timeopen, $details['timeopen']);
+        $this->assertSame($quiz->timeclose, $details['timeclose']);
     }
 
     /**
@@ -235,7 +236,9 @@ final class invitation_acceptance_test extends \advanced_testcase {
         $this->setUser($teacher);
         $ruleoff = invitation::generate($ruleoffquiz->cmid, 0);
         $ruleoffquiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($ruleoffquiz);
+        $ruleoffquiz->instance = $ruleoffquiz->id;
+        $ruleoffquiz->quizpassword = $ruleoffquiz->password;
+        \quiz_update_instance($ruleoffquiz, null);
         $this->assert_invitation_refused($ruleoffquiz->cmid, $ruleoff['token'], $applicator);
 
         $now = time();
@@ -269,10 +272,10 @@ final class invitation_acceptance_test extends \advanced_testcase {
     }
 
     /**
-     * Create a configured quiz with the requested authorization period.
+     * Create a configured quiz with the requested quiz availability.
      *
-     * @param int $timeopen Authorization period start.
-     * @param int $timeclose Authorization period end.
+     * @param int $timeopen Quiz availability start.
+     * @param int $timeclose Quiz availability end.
      * @return \stdClass Quiz record.
      */
     private function create_configured_quiz(int $timeopen, int $timeclose): \stdClass {
@@ -285,9 +288,11 @@ final class invitation_acceptance_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = $timeopen;
-        $quiz->presencial_timeclose = $timeclose;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = $timeopen;
+        $quiz->timeclose = $timeclose;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 }

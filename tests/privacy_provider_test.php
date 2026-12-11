@@ -27,7 +27,9 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\privacy\provider::class)]
 /**
  * Privacy API boundary tests for delegations, invitations, and release requests.
  *
@@ -68,9 +70,11 @@ final class privacy_provider_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - HOURSECS;
-        $quiz->presencial_timeclose = time() + (2 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - HOURSECS;
+        $quiz->timeclose = time() + (2 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $user = self::getDataGenerator()->create_user();
         delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
 
@@ -93,9 +97,11 @@ final class privacy_provider_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - HOURSECS;
-        $quiz->presencial_timeclose = time() + (2 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - HOURSECS;
+        $quiz->timeclose = time() + (2 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $user = self::getDataGenerator()->create_user();
         delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
         $context = \context_module::instance($quiz->cmid);
@@ -121,9 +127,11 @@ final class privacy_provider_test extends \advanced_testcase {
         ]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = time() - HOURSECS;
-        $quiz->presencial_timeclose = time() + (2 * HOURSECS);
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = time() - HOURSECS;
+        $quiz->timeclose = time() + (2 * HOURSECS);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $user = self::getDataGenerator()->create_user();
         delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
 
@@ -150,9 +158,11 @@ final class privacy_provider_test extends \advanced_testcase {
         $cm = get_coursemodule_from_instance('quiz', $quiz->id, $course->id);
         $quiz->coursemodule = $cm->id;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_010_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = self::getDataGenerator()->create_user();
         $request = (new release_request_service($clock))->ensure_pending($quiz->id, $student->id, 1);
         (new release_request_service($clock))->reject($request->id, 'Complete rejection explanation.');

@@ -20,8 +20,8 @@ Feature: Gate new quiz attempts with an in-person release request
       | contextlevel | reference | name       |
       | Course       | C1        | Test bank  |
     And the following "activities" exist:
-      | activity | name      | course | idnumber | timeopen | timeclose | presencial_enabled | presencial_timeopen | presencial_timeclose |
-      | quiz     | Quiz 1    | C1     | quiz1    | 0        | 0         | 1                  | ## 1 January 2020 ## | ## 1 January 2099 ## |
+      | activity | name   | course | idnumber | timeopen             | timeclose            | presencial_enabled |
+      | quiz     | Quiz 1 | C1     | quiz1    | ## 1 January 2020 ## | ## 1 January 2099 ## | 1                  |
     And the following "questions" exist:
       | questioncategory | qtype     | name | questiontext |
       | Test bank        | truefalse | Q1   | Question 1   |
@@ -124,8 +124,8 @@ Feature: Gate new quiz attempts with an in-person release request
   @javascript
   Scenario: Confirmation validates a quiz password again after a new login
     Given the following "activities" exist:
-      | activity | name          | course | quizpassword | presencial_enabled | presencial_timeopen | presencial_timeclose |
-      | quiz     | Password quiz | C1     | secret   | 1                  | ## 1 January 2020 ## | ## 1 January 2099 ## |
+      | activity | name          | course | quizpassword | presencial_enabled | timeopen             | timeclose            |
+      | quiz     | Password quiz | C1     | secret       | 1                  | ## 1 January 2020 ## | ## 1 January 2099 ## |
     And quiz "Password quiz" contains the following questions:
       | question | page |
       | Q1       | 1    |

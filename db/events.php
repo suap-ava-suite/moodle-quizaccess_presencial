@@ -26,6 +26,11 @@ defined('MOODLE_INTERNAL') || die();
 
 $observers = [
     [
+        'eventname' => '\\core\\event\\course_module_updated',
+        'callback' => '\\quizaccess_presencial\\observer::course_module_updated',
+        'internal' => true,
+    ],
+    [
         'eventname' => '\\mod_quiz\\event\\attempt_started',
         'callback' => '\\quizaccess_presencial\\observer::attempt_started',
         'internal' => true,

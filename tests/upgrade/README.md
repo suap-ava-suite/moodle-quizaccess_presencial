@@ -73,3 +73,26 @@ confirma que concessões substituídas e revogadas permanecem encerradas, que um
 revogação mais recente não recupera uma concessão antiga e que a tarefa de
 expiração foi removida. Um conjunto adicional simula registros legados sem
 timestamps e verifica que somente sua concessão mais recente é recuperada.
+
+# Teste de remoção das datas próprias da Liberação Presencial
+
+Use a instalação descartável descrita acima, com o commit `7c83299` como versão
+anterior (`2026113000`). Na etapa de criação do estado, execute:
+
+```sh
+php "$PLUGIN_SOURCE/tests/upgrade/legacy_quiz_period.php" create "$STATE_FILE"
+```
+
+Depois de substituir o plugin e executar a atualização real do Moodle, use:
+
+```sh
+php "$PLUGIN_SOURCE/tests/upgrade/legacy_quiz_period.php" verify "$STATE_FILE"
+rmdir "$(dirname "$STATE_FILE")"
+```
+
+O teste cria datas próprias diferentes das datas gerais do Questionário e
+verifica que a atualização remove as colunas obsoletas, preservando exatamente
+a disponibilidade nativa e a habilitação. As datas removidas não são migradas.
+A etapa de remoção também pode ser repetida com a versão instalada ajustada para
+`2026113000`, seguindo os comandos de `cfg.php` acima, para verificar a retomada
+com as colunas já ausentes.

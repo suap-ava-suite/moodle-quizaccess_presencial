@@ -20,7 +20,9 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\qr_authorization::class)]
 /**
  * QR authorization through the public request operations.
  *
@@ -188,6 +190,7 @@ final class qr_authorization_test extends \advanced_testcase {
      * @param int $elapsed Time elapsed while authorization waits.
      * @param bool $reuse Whether the student reuses the request before committing.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('concurrent_request_provider')]
     public function test_qr_authorization_waits_safely_for_concurrent_requests(int $elapsed, bool $reuse): void {
         global $CFG, $DB;
 
@@ -290,18 +293,20 @@ final class qr_authorization_test extends \advanced_testcase {
     }
 
     /**
-     * A still-pending request must not offer new codes once its authorization period ends.
+     * A still-pending request must not offer new codes once its quiz availability ends.
      */
-    public function test_qr_issuance_stops_at_the_end_of_the_authorization_period(): void {
+    public function test_qr_issuance_stops_at_the_end_of_the_quiz_availability(): void {
         [$request, $student, , $requests, $quiz] = $this->request_fixture();
-        $quiz->presencial_timeclose = 1_800_000_010;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_010;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->setUser($student);
         \quizaccess_presencial\local\qr_authorization::issue($request->id);
         \core\di::get(\core\clock::class)->bump(10);
         try {
             \quizaccess_presencial\local\qr_authorization::issue($request->id);
-            $this->fail('A closed authorization period must not issue another code.');
+            $this->fail('A closed quiz availability must not issue another code.');
         } catch (\moodle_exception $exception) {
             $this->assertSame('authorizationperiodinactive', $exception->errorcode);
         }
@@ -309,7 +314,127 @@ final class qr_authorization_test extends \advanced_testcase {
     }
 
     /**
-     * Create a request and delegated operator in an active authorization period.
+     * Reading a valid code checks request validity and authority before quiz availability.
+     *
+     * @dataProvider inactive_availability_provider
+     * @param string $period Availability transition after code issuance.
+     * @param string $actor Account presenting the code.
+     * @param string $expectederror Expected refusal code.
+     * @param string $expectedstate Expected request state after refusal.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('inactive_availability_provider')]
+    public function test_qr_authorization_requires_active_quiz_availability(
+        string $period,
+        string $actor,
+        string $expectederror,
+        string $expectedstate,
+    ): void {
+        [$request, $token, $operator, $requests, $quiz] = $this->request_outside_availability_fixture($period);
+        if ($actor !== 'applicator') {
+            $operator = self::getDataGenerator()->create_user();
+            if ($actor === 'teacher') {
+                self::getDataGenerator()->enrol_user($operator->id, $quiz->course, 'editingteacher');
+            }
+        }
+        $this->setUser($operator);
+        try {
+            \quizaccess_presencial\local\qr_authorization::authorize($request->id, $token);
+            $this->fail('A QR code must not authorize outside quiz availability.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame($expectederror, $exception->errorcode);
+            if ($expectederror === 'nopermissions') {
+                $this->assertInstanceOf(\required_capability_exception::class, $exception);
+            }
+        }
+        $this->assertSame($expectedstate, $requests->get($request->id)->state);
+    }
+
+    /**
+     * Native closing caps request validity; unsynchronized changes reach the authority check.
+     *
+     * @return array Inactive availability scenarios.
+     */
+    public static function inactive_availability_provider(): array {
+        return [
+            'teacher before opening' => ['future', 'teacher', 'authorizationperiodinactive', 'pending'],
+            'applicator before opening' => ['future', 'applicator', 'nopermissions', 'pending'],
+            'unprivileged account before opening' => ['future', 'unprivileged', 'nopermissions', 'pending'],
+            'teacher at closing' => ['closed', 'teacher', 'qrinvalid', 'pending'],
+            'applicator at closing' => ['closed', 'applicator', 'qrinvalid', 'pending'],
+            'unprivileged account at closing' => ['closed', 'unprivileged', 'qrinvalid', 'pending'],
+            'teacher after a closing shift' => ['shifted', 'teacher', 'authorizationperiodinactive', 'expired'],
+            'applicator after a closing shift' => ['shifted', 'applicator', 'nopermissions', 'pending'],
+            'unprivileged account after a closing shift' => ['shifted', 'unprivileged', 'nopermissions', 'pending'],
+        ];
+    }
+
+    /**
+     * An invalid secret must not disclose availability to an unrelated authenticated account.
+     *
+     * @dataProvider invalid_token_outside_availability_provider
+     * @param string $period Availability transition after code issuance.
+     * @param string $token Invalid token presented by the unrelated account.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('invalid_token_outside_availability_provider')]
+    public function test_invalid_token_does_not_disclose_quiz_availability(string $period, string $token): void {
+        [$request, , , $requests] = $this->request_outside_availability_fixture($period);
+        $this->setUser(self::getDataGenerator()->create_user());
+
+        try {
+            \quizaccess_presencial\local\qr_authorization::authorize($request->id, $token);
+            $this->fail('An invalid QR token must be refused before revealing quiz availability.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('qrinvalid', $exception->errorcode);
+        }
+        $this->assertSame('pending', $requests->get($request->id)->state);
+    }
+
+    /**
+     * Malformed and well-formed forged tokens must receive the same refusal outside availability.
+     *
+     * @return array Invalid tokens and inactive availability transitions.
+     */
+    public static function invalid_token_outside_availability_provider(): array {
+        return [
+            'malformed before opening' => ['future', 'invalid'],
+            'forged before opening' => ['future', 'q1_' . str_repeat('0', 64)],
+            'malformed at closing' => ['closed', 'invalid'],
+            'forged at closing' => ['closed', 'q1_' . str_repeat('0', 64)],
+            'malformed after a closing shift' => ['shifted', 'invalid'],
+            'forged after a closing shift' => ['shifted', 'q1_' . str_repeat('0', 64)],
+        ];
+    }
+
+    /**
+     * Issue a real code and move native availability without expiring the code's own lifetime.
+     *
+     * @param string $period Availability transition after code issuance.
+     * @return array Request, QR token, applicator, request service and quiz.
+     */
+    private function request_outside_availability_fixture(string $period): array {
+        [$request, $student, $operator, $requests, $quiz] = $this->request_fixture();
+        $clock = \core\di::get(\core\clock::class);
+        if ($period === 'closed') {
+            $quiz->timeclose = $clock->time() + 10;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
+        }
+        $this->setUser($student);
+        $token = \quizaccess_presencial\local\qr_authorization::issue($request->id);
+        $this->setAdminUser();
+        if ($period === 'future') {
+            \shift_course_mod_dates('quiz', ['timeopen'], $clock->time() + 10 - $quiz->timeopen, $quiz->course, $quiz->id);
+        } else {
+            if ($period === 'shifted') {
+                \shift_course_mod_dates('quiz', ['timeclose'], $clock->time() + 10 - $quiz->timeclose, $quiz->course, $quiz->id);
+            }
+            $clock->bump(10);
+        }
+        return [$request, $token, $operator, $requests, $quiz];
+    }
+
+    /**
+     * Create a request and delegated operator in an active quiz availability.
      *
      * @return array Request, student, operator, request service and quiz.
      */
@@ -322,9 +447,11 @@ final class qr_authorization_test extends \advanced_testcase {
         $quiz = $generator->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_010_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = $generator->create_user();
         $operator = $generator->create_user();
         \quizaccess_presencial\local\delegation_manager::include_users(

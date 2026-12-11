@@ -117,27 +117,27 @@ Feature: Find and open standalone applications
   @javascript @presencial_keyboard
   Scenario: An applicator changes pages and opens an application using only the keyboard
     Given the following "activities" exist:
-      | activity | name             | course | presencial_enabled | presencial_timeopen | presencial_timeclose |
-      | quiz     | Keyboard quiz 01 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 02 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 03 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 04 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 05 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 06 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 07 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 08 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 09 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 10 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 11 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 12 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 13 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 14 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 15 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 16 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 17 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 18 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 19 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
-      | quiz     | Keyboard quiz 20 | C1     | 1                  | ## today ##         | ## tomorrow ##       |
+      | activity | name             | course | presencial_enabled | timeopen    | timeclose      |
+      | quiz     | Keyboard quiz 01 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 02 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 03 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 04 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 05 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 06 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 07 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 08 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 09 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 10 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 11 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 12 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 13 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 14 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 15 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 16 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 17 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 18 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 19 | C1     | 1                  | ## today ## | ## tomorrow ## |
+      | quiz     | Keyboard quiz 20 | C1     | 1                  | ## today ## | ## tomorrow ## |
     And application account "applicator1" is delegated to the quizzes in course "C1"
     And I log in as "applicator1"
     When I reach "#user-menu-toggle" "css_element" using only the keyboard

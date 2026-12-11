@@ -28,7 +28,9 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\release_request_service::class)]
 /**
  * Tests for the release request application boundary.
  *
@@ -482,7 +484,7 @@ final class release_request_service_test extends \advanced_testcase {
     }
 
     /**
-     * Authorization is limited to quiz managers and the configured authorization period.
+     * Authorization is limited to quiz managers and the configured quiz availability.
      */
     public function test_authorization_checks_operator_capability_and_period(): void {
         $this->resetAfterTest();
@@ -754,6 +756,7 @@ final class release_request_service_test extends \advanced_testcase {
      * @param string $firstreason First rejection explanation.
      * @param string $secondreason Competing rejection explanation.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('decision_races_provider')]
     public function test_concurrent_decisions_and_attempt_creation(
         string $first,
         string $second,
@@ -929,6 +932,7 @@ final class release_request_service_test extends \advanced_testcase {
      * @dataProvider confirmation_restrictions_provider
      * @param string $setting Native quiz setting changed by the competing connection.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('confirmation_restrictions_provider')]
     public function test_confirmation_rechecks_settings_after_waiting(string $setting): void {
         global $CFG, $DB;
 
@@ -1014,9 +1018,12 @@ final class release_request_service_test extends \advanced_testcase {
             $this->assertNotFalse($line, 'The competing confirmation did not finish within 30 seconds.');
             $result = json_decode($line, true, 512, JSON_THROW_ON_ERROR);
 
-            $this->assertSame(['error' => 'attempterror'], $result);
+            $this->assertSame($setting === 'timeclose' ? ['attemptid' => null] : ['error' => 'attempterror'], $result);
             $this->assertCount(1, quiz_get_user_attempts($quiz->id, $student->id, 'all'));
-            $this->assertSame(release_request::STATE_AUTHORIZED, $service->get($request->id)->state);
+            $this->assertSame(
+                $setting === 'timeclose' ? release_request::STATE_EXPIRED : release_request::STATE_AUTHORIZED,
+                $service->get($request->id)->state,
+            );
             $this->assertSame('', stream_get_contents($pipes[2]));
         } finally {
             if ($transaction) {
@@ -1139,7 +1146,9 @@ final class release_request_service_test extends \advanced_testcase {
         $sink = $this->redirectEvents();
 
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
 
         $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
         $events = array_values(array_filter(
@@ -1162,7 +1171,9 @@ final class release_request_service_test extends \advanced_testcase {
         $this->assertTrue($service->begin_authorized_attempt($quiz->id, $student->id, 1));
 
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertSame(release_request::STATE_STARTING, $service->get($request->id)->state);
 
         $this->setUser($student);
@@ -1240,9 +1251,11 @@ final class release_request_service_test extends \advanced_testcase {
         $cm = get_coursemodule_from_instance('quiz', $quiz->id, $course->id);
         $quiz->coursemodule = $cm->id;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_010_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 

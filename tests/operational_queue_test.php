@@ -24,7 +24,9 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\release_request_service::class)]
 /**
  * Operational decisions exercised through the public application boundary.
  *
@@ -334,6 +336,30 @@ final class operational_queue_test extends \advanced_testcase {
     }
 
     /**
+     * Quiz management permission does not permit decisions before opening.
+     */
+    public function test_teacher_cannot_decide_before_quiz_opening(): void {
+        $this->resetAfterTest();
+        $this->mock_clock_with_frozen(1_799_998_999);
+        [$quiz, $student] = $this->application();
+        $teacher = self::getDataGenerator()->create_user();
+        self::getDataGenerator()->enrol_user($teacher->id, $quiz->course, 'editingteacher');
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->setUser($teacher);
+
+        foreach (['authorize', 'reject'] as $method) {
+            try {
+                $service->$method($request->id);
+                $this->fail('A teacher must not decide before the quiz opens.');
+            } catch (\moodle_exception $exception) {
+                $this->assertSame('authorizationperiodinactive', $exception->errorcode);
+            }
+            $this->assertSame(release_request::STATE_PENDING, $service->get($request->id)->state);
+        }
+    }
+
+    /**
      * Suspended accounts cannot read identities or make a decision.
      */
     public function test_suspension_blocks_queue_and_decisions(): void {
@@ -416,6 +442,7 @@ final class operational_queue_test extends \advanced_testcase {
      * @dataProvider winning_operation_provider
      * @param string $winner Operation held uncommitted while the competitor starts.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('winning_operation_provider')]
     public function test_competing_rejection_and_start_respect_the_first_commit(string $winner): void {
         global $CFG, $DB;
 
@@ -551,7 +578,9 @@ final class operational_queue_test extends \advanced_testcase {
         $this->assertSame('rejected', $service->read_status($first->id, $student->id)->state);
         $this->setAdminUser();
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertSame('rejected', $service->get($first->id)->state);
         $this->assertSame('First decision.', $service->get($first->id)->rejectionreason);
         $this->assertSame('expired', $service->get($replacement->id)->state);
@@ -562,7 +591,9 @@ final class operational_queue_test extends \advanced_testcase {
         $this->assertCount(1, $expired);
         $this->assertSame($replacement->id, $expired[0]->objectid);
         $quiz->presencial_enabled = 1;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->setUser($operator);
         $this->assertSame(0, \quizaccess_presencial\local\operational_queue::get_page($quiz->cmid)['total']);
     }
@@ -577,6 +608,7 @@ final class operational_queue_test extends \advanced_testcase {
      * @param array $expected Expected public result after the lock becomes available.
      * @param string $revocation Authority change committed while the operation waits.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('delayed_decision_provider')]
     public function test_waiting_decision_rechecks_deadlines(
         string $operation,
         int $elapsed,
@@ -738,9 +770,11 @@ final class operational_queue_test extends \advanced_testcase {
         $quiz = $generator->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_010_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = $generator->create_user();
         $operator = $generator->create_user();
         delegation_manager::include_users($quiz->id, [$operator->id], get_admin()->id, 'direct', 1_800_000_000);

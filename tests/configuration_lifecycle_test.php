@@ -27,6 +27,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(delegation_manager::class)]
@@ -46,14 +47,21 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 final class configuration_lifecycle_test extends \advanced_testcase {
     /**
      * A period without closing permits decisions and attempts while administrative deadlines still apply.
+     *
+     * @dataProvider opening_bounds
+     * @param int $opening Native opening, or zero for none.
      */
-    public function test_period_without_closing_remains_operational(): void {
+    #[\PHPUnit\Framework\Attributes\DataProvider('opening_bounds')]
+    public function test_period_without_closing_remains_operational(int $opening): void {
         $this->resetAfterTest();
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
         $quiz = $this->create_quiz();
-        $quiz->presencial_timeclose = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = $opening;
+        $quiz->timeclose = 0;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = self::getDataGenerator()->create_user();
         self::getDataGenerator()->enrol_user($student->id, $quiz->course, 'student');
         $applicator = self::getDataGenerator()->create_user();
@@ -63,7 +71,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertSame(1_800_000_900, $request->expiresat);
         $this->assertSame(release_request::STATE_PENDING, $service->read_status($request->id, $student->id)->state);
         // Saving the unbounded period again must not retire a pending request.
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->setUser($applicator);
         $authorized = $service->authorize($request->id);
         $this->assertSame(1_800_000_300, $authorized->expiresat);
@@ -76,10 +86,24 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->setAdminUser();
         $other = self::getDataGenerator()->create_user();
         $pending = $service->ensure_pending($quiz->id, $other->id, 1);
-        $clock->bump(900);
+        $unusedstudent = self::getDataGenerator()->create_user();
+        $unused = $service->ensure_pending($quiz->id, $unusedstudent->id, 1);
+        $service->authorize($unused->id);
+        $clock->bump(300);
+        $this->assertSame(1, $service->expire_due());
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($unused->id)->state);
+        $clock->bump(600);
         $this->assertSame(1, $service->expire_due());
         $this->assertSame(release_request::STATE_EXPIRED, $service->get($pending->id)->state);
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $applicator->id));
+    }
+
+    /**
+     * Native opening configurations for a quiz without closing.
+     * @return array Opening bounds.
+     */
+    public static function opening_bounds(): array {
+        return ['no opening' => [0], 'with opening' => [1_799_999_000]];
     }
 
     /**
@@ -90,8 +114,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
         $quiz = $this->create_quiz();
-        $quiz->presencial_timeclose = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 0;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $issued = invitation::generate($quiz->cmid, 0);
         $clock->bump(DAYSECS);
         (new \quizaccess_presencial\task\expire_invitations())->execute();
@@ -102,14 +128,20 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->setAdminUser();
         // Correcting an ongoing opening must preserve the unbounded link.
-        $quiz->presencial_timeopen -= HOURSECS;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen -= HOURSECS;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
-        $quiz->presencial_timeclose = $clock->time() + 120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = $clock->time() + 120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $clock->bump(120);
-        $quiz->presencial_timeclose = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 0;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $current = delegation_manager::list_current($quiz->id);
@@ -148,9 +180,11 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $accepted = invitation::accept($quiz->cmid, $issued['token']);
         $this->setAdminUser();
         $clock->bump($elapsed);
-        $quiz->presencial_timeopen = 1_800_000_000 + $start;
-        $quiz->presencial_timeclose = $end ? 1_800_000_000 + $end : 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_800_000_000 + $start;
+        $quiz->timeclose = $end ? 1_800_000_000 + $end : 0;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $team = array_column(delegation_manager::list_current($quiz->id), null, 'userid');
         $this->assertCount(2, $team);
         $this->assertEquals($included[$direct->id], $team[$direct->id]);
@@ -164,8 +198,8 @@ final class configuration_lifecycle_test extends \advanced_testcase {
             if ($visible) {
                 $application = applications::get_application($quiz->cmid);
                 $this->assertSame($canoperate, $application['canoperate']);
-                $this->assertEquals($quiz->presencial_timeopen, $application['timeopen']);
-                $this->assertEquals($quiz->presencial_timeclose, $application['timeclose']);
+                $this->assertEquals($quiz->timeopen, $application['timeopen']);
+                $this->assertEquals($quiz->timeclose, $application['timeclose']);
             } else {
                 $this->assert_refused(fn() => applications::get_application($quiz->cmid), 'applicationaccessdenied');
             }
@@ -197,8 +231,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
         $quiz = $this->create_quiz();
-        $quiz->presencial_timeclose = $clock->time() + 120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = $clock->time() + 120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = self::getDataGenerator()->create_user();
         $applicator = self::getDataGenerator()->create_user();
         delegation_manager::include_users($quiz->id, [$applicator->id], $GLOBALS['USER']->id);
@@ -230,7 +266,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         } else {
             $quiz = $this->create_quiz();
             $quiz->presencial_enabled = (int) $enabled;
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
         }
         if ($ended) {
             $clock->bump(3600);
@@ -242,9 +280,11 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertSame($enabled === true && !$ended, delegation_manager::is_active_applicator($quiz->id, $user->id));
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = $clock->time() - HOURSECS;
-        $quiz->presencial_timeclose = $clock->time() + HOURSECS;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = $clock->time() - HOURSECS;
+        $quiz->timeclose = $clock->time() + HOURSECS;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         delegation_manager::revoke($quiz->id, $first[$user->id]->id, $actorid);
         $replacement = delegation_manager::include_users($quiz->id, [$user->id], $actorid);
@@ -276,8 +316,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $quiz = $this->create_quiz();
         $user = self::getDataGenerator()->create_user();
         $original = delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
 
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->setUser($user);
@@ -287,8 +329,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertEquals($original[$user->id]->id, reset($current)->id);
         $clock->bump(120);
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $current = delegation_manager::list_current($quiz->id);
         $this->assertEquals($original[$user->id]->id, reset($current)->id);
         $this->setUser($user);
@@ -311,8 +355,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->setAdminUser();
         $quiz = $this->create_quiz();
         if ($future) {
-            $quiz->presencial_timeopen = 1_800_000_600;
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->timeopen = 1_800_000_600;
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
         }
         $user = self::getDataGenerator()->create_user();
         $delegations = delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
@@ -322,7 +368,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         }
         $sink = $this->redirectEvents();
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertCount($revoked ? 0 : 1, delegation_manager::list_current($quiz->id));
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->setUser($user);
@@ -333,7 +381,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
             $clock->bump(3600);
         }
         $quiz->presencial_enabled = 1;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $current = delegation_manager::list_current($quiz->id);
         $valid = !$revoked && !$elapsed;
         $this->assertCount($revoked ? 0 : 1, $current);
@@ -349,8 +399,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertCount($revoked ? 0 : 1, $resumed);
         if ($elapsed && !$revoked) {
             $this->setAdminUser();
-            $quiz->presencial_timeclose = $clock->time() + HOURSECS;
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->timeclose = $clock->time() + HOURSECS;
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
             $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
             $this->setUser($user);
             $this->assertTrue(applications::has_delegations());
@@ -375,9 +427,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
     }
 
     /**
-     * New future periods preserve the team while ending previous requests and the invitation.
+     * Postponement preserves the team and invitation while ending previous requests.
      */
-    public function test_new_future_period_preserves_delegations_but_ends_previous_releases(): void {
+    public function test_postponement_preserves_delegations_and_invitation_but_ends_requests(): void {
         $this->resetAfterTest();
         $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
@@ -390,13 +442,17 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $student = self::getDataGenerator()->create_user();
         $service = new release_request_service();
         $request = $service->ensure_pending($quiz->id, $student->id, 1);
-        $quiz->presencial_timeopen = 1_800_000_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_800_000_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertCount(1, delegation_manager::list_current($quiz->id));
-        $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
+        $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
-        $quiz->presencial_timeopen = 1_799_999_000;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $replacement = delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
         $this->assertEquals($original['delegation']->id, $replacement[$user->id]->id);
@@ -418,8 +474,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assertFalse(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->assertEquals($original, array_column(delegation_manager::list_current($quiz->id), null, 'userid'));
         $this->assertEmpty($this->delegation_events($sink->get_events(), 'expired'));
-        $quiz->presencial_timeclose = $clock->time() + HOURSECS;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = $clock->time() + HOURSECS;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
     }
 
@@ -446,7 +504,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $issued = invitation::generate($quiz->cmid, 0);
         $sink = $this->redirectEvents();
         $quiz->presencial_enabled = 0;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertSame(release_request::STATE_EXPIRED, $service->read_status($request->id, $user->id)->state);
         $this->assertFalse($service->begin_authorized_attempt($quiz->id, $user->id, 1));
         $this->assertFalse($service->is_authorized($quiz->id, $user->id, 1));
@@ -455,7 +515,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $this->assert_refused(fn() => $service->reject($request->id), 'authorizationperiodinactive');
         $this->assert_refused(fn() => invitation::accept($quiz->cmid, $issued['token']), 'invitationinvalid');
         $quiz->presencial_enabled = 1;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertSame(release_request::STATE_EXPIRED, $service->read_status($request->id, $user->id)->state);
         $replacement = $service->ensure_pending($quiz->id, $user->id, 1);
@@ -495,12 +557,16 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         } else if ($state === 'rejected') {
             $service->reject($request->id);
         }
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $clock->bump(120);
         $this->assertSame(release_request::STATE_EXPIRED, $service->read_status($request->id, $user->id)->state);
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
     }
 
@@ -512,8 +578,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
         $quiz = $this->create_quiz();
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $pendingstudent = self::getDataGenerator()->create_user();
         $authorizedstudent = self::getDataGenerator()->create_user();
         $newstudent = self::getDataGenerator()->create_user();
@@ -523,7 +591,7 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $service->authorize($authorized->id);
         $this->assertSame(release_request::STATE_PENDING, $service->get($pending->id)->state);
         $this->assertSame(release_request::STATE_AUTHORIZED, $service->get($authorized->id)->state);
-        $this->assertEquals(0, $quiz->timeclose);
+        $this->assertEquals(1_800_000_120, $quiz->timeclose);
         $sink = $this->redirectEvents();
 
         $clock->bump(120);
@@ -542,8 +610,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         }
         $task->execute();
         $task->execute();
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         foreach ([$pending, $authorized] as $request) {
             $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
             $this->assertNotSame($request->id, $service->ensure_pending($quiz->id, $request->userid, 1)->id);
@@ -560,8 +630,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $clock = $this->mock_clock_with_frozen(1_800_000_000);
         $this->setAdminUser();
         $quiz = $this->create_quiz();
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = self::getDataGenerator()->create_user();
         $claimant = self::getDataGenerator()->create_user();
         foreach ([$student, $claimant] as $user) {
@@ -616,9 +688,11 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         foreach ([0, 1] as $enabled) {
             $this->setAdminUser();
             $quiz->presencial_enabled = $enabled;
-            $quiz->presencial_timeopen = 1_800_000_600;
-            $quiz->presencial_timeclose = 1_800_001_200;
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->timeopen = 1_800_000_600;
+            $quiz->timeclose = 1_800_001_200;
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
             $this->setUser($student);
             $quizobj = \mod_quiz\quiz_settings::create($quiz->id, $student->id);
             $rule = new \quizaccess_presencial($quizobj, time());
@@ -648,8 +722,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         } else if ($state === 'rejected') {
             $service->reject($request->id);
         }
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $sink = $this->redirectEvents();
         $clock->bump(120);
         $task = new \quizaccess_presencial\task\expire_requests();
@@ -671,15 +747,19 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $user = self::getDataGenerator()->create_user();
         delegation_manager::include_users($quiz->id, [$user->id], $GLOBALS['USER']->id);
         $issued = invitation::generate($quiz->cmid, 0);
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $service = new release_request_service();
         $request = $service->ensure_pending($quiz->id, $user->id, 1);
         $service->reject($request->id);
         $clock->bump(120);
         $sink = $this->redirectEvents();
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertCount(1, delegation_manager::list_current($quiz->id));
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->assertFalse(invitation::validate($quiz->cmid, $issued['token']));
@@ -701,8 +781,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $accepted = invitation::accept($quiz->cmid, $issued['token']);
         $this->setAdminUser();
         $sink = $this->redirectEvents();
-        $quiz->presencial_timeclose = 1_800_000_120;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeclose = 1_800_000_120;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
         $this->assertTrue(invitation::validate($quiz->cmid, $issued['token']));
         $this->assertEmpty($this->delegation_events($sink->get_events(), 'shortened'));
@@ -730,8 +812,10 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $request = $service->ensure_pending($quiz->id, $user->id, 1);
         $issued = invitation::generate($quiz->cmid, 0);
         foreach ([1_799_998_000, 1_799_999_900] as $start) {
-            $quiz->presencial_timeopen = $start;
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->timeopen = $start;
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
             $this->assertTrue(delegation_manager::is_active_applicator($quiz->id, $user->id));
             $current = delegation_manager::list_current($quiz->id);
             $this->assertEquals($delegated[$user->id]->id, reset($current)->id);
@@ -777,7 +861,9 @@ final class configuration_lifecycle_test extends \advanced_testcase {
             stream_set_timeout($pipes[2], 30);
             $this->assertSame("READY\n", fgets($pipes[1]));
             $transaction = $DB->start_delegated_transaction();
-            \quizaccess_presencial::save_settings($quiz);
+            $quiz->instance = $quiz->id;
+            $quiz->quizpassword = $quiz->password;
+            \quiz_update_instance($quiz, null);
             fwrite($pipes[0], json_encode([
                 'operation' => 'active', 'quizid' => (int) $quiz->id,
                 'actorid' => (int) $user->id, 'requestid' => 0, 'clockfile' => $clockfile,
@@ -845,9 +931,11 @@ final class configuration_lifecycle_test extends \advanced_testcase {
         $quiz->cmid = get_coursemodule_from_instance('quiz', $quiz->id)->id;
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 }

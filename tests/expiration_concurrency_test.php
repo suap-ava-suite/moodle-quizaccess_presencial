@@ -23,7 +23,9 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(\quizaccess_presencial\local\release_request_service::class)]
 /**
  * Expiration stays irreversible across concurrent polling and configuration saves.
  *
@@ -49,9 +51,11 @@ final class expiration_concurrency_test extends \advanced_testcase {
         $quiz = self::getDataGenerator()->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $applicator = self::getDataGenerator()->create_user();
         $student = self::getDataGenerator()->create_user();
         \quizaccess_presencial\local\delegation_manager::include_users($quiz->id, [$applicator->id], $USER->id);
@@ -115,6 +119,7 @@ final class expiration_concurrency_test extends \advanced_testcase {
      * @dataProvider request_states
      * @param string $state Initial request state.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('request_states')]
     public function test_poll_cannot_preserve_request_across_disablement(string $state): void {
         global $DB, $USER;
 
@@ -129,9 +134,11 @@ final class expiration_concurrency_test extends \advanced_testcase {
         $quiz = self::getDataGenerator()->create_module('quiz', ['course' => $course->id]);
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = 1_799_999_000;
-        $quiz->presencial_timeclose = 1_800_003_600;
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_003_600;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         $student = self::getDataGenerator()->create_user();
         $service = new release_request_service();
         $request = $service->ensure_pending($quiz->id, $student->id, 1);

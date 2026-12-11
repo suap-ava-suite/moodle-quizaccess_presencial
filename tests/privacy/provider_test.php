@@ -29,6 +29,7 @@ defined('MOODLE_INTERNAL') || die();
 
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
+require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
 #[\PHPUnit\Framework\Attributes\Group('quizaccess_presencial')]
 #[\PHPUnit\Framework\Attributes\Group('core_privacy')]
@@ -287,6 +288,7 @@ final class provider_test extends provider_testcase {
      * @dataProvider expired_erasure_scope_provider
      * @param string $scope Erasure scope.
      */
+    #[\PHPUnit\Framework\Attributes\DataProvider('expired_erasure_scope_provider')]
     public function test_erasing_expired_invitation_clears_its_deadline(string $scope): void {
         $this->resetAfterTest();
         $clock = $this->mock_clock_with_frozen(strtotime('2030-01-01 09:00:00 UTC'));
@@ -435,9 +437,11 @@ final class provider_test extends provider_testcase {
         }
         $quiz->coursemodule = $quiz->cmid;
         $quiz->presencial_enabled = 1;
-        $quiz->presencial_timeopen = strtotime('2030-01-01 10:00:00 UTC');
-        $quiz->presencial_timeclose = strtotime('2030-01-01 20:00:00 UTC');
-        \quizaccess_presencial::save_settings($quiz);
+        $quiz->timeopen = strtotime('2030-01-01 10:00:00 UTC');
+        $quiz->timeclose = strtotime('2030-01-01 20:00:00 UTC');
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
         return $quiz;
     }
 }

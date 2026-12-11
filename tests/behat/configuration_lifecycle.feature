@@ -5,7 +5,7 @@ Feature: Aplicar alterações da configuração aos estados vigentes
   Preciso perder acessos encerrados e continuar tentativas já criadas
 
   Background:
-    Given the time is frozen at "2030-01-02 12:00:00"
+    Given the time is frozen at "now"
     And the following "users" exist:
       | username    | firstname | lastname | email                   |
       | student1    | Student   | One      | student@example.com     |
@@ -22,8 +22,8 @@ Feature: Aplicar alterações da configuração aos estados vigentes
       | contextlevel | reference | name       |
       | Course       | C1        | Test bank  |
     And the following "activities" exist:
-      | activity | name      | course | idnumber | timeopen | timeclose | presencial_enabled | presencial_timeopen | presencial_timeclose |
-      | quiz     | Quiz 1    | C1     | quiz1    | 0        | 0         | 1                  | ## 1 January 2020 ## | ## 1 January 2099 ## |
+      | activity | name   | course | idnumber | timeopen             | timeclose            | presencial_enabled |
+      | quiz     | Quiz 1 | C1     | quiz1    | ## 1 January 2020 ## | ## 1 January 2099 ## | 1                  |
     And the following "questions" exist:
       | questioncategory | qtype     | name | questiontext |
       | Test bank        | truefalse | Q1   | Question 1   |
@@ -52,7 +52,7 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     And I follow "My applications" in the user menu
     Then I should see "Future" in the ".presencial-applications" "css_element"
     When I follow "Open application"
-    Then I should see "The authorization period has not started"
+    Then I should see "The quiz availability period has not started"
 
   @javascript @delegation_reopening
   Scenario: Reabrir recupera a mesma equipe sem nova inclusão
@@ -104,7 +104,7 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     And there should be no attempt for "Quiz 1" as "student1"
 
   @javascript
-  Scenario: Uma tentativa criada pode ser retomada após desabilitação e mudanças de período
+  Scenario: Uma tentativa criada pode ser retomada após desabilitação e reabertura
     Given I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
     When I press "Attempt quiz"
     And I authorize the release request for "Quiz 1" for "student1"
@@ -116,10 +116,12 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     And I press "Continue your attempt"
     Then I should see "Question 1"
     When the in-person release rule for "Quiz 1" becomes "future"
+    And the in-person release rule for "Quiz 1" becomes "reopened"
     And I am on the "Quiz 1" "mod_quiz > View" page
     And I press "Continue your attempt"
     Then I should see "Question 1"
     When the in-person release rule for "Quiz 1" becomes "ended"
+    And the in-person release rule for "Quiz 1" becomes "reopened"
     And I am on the "Quiz 1" "mod_quiz > View" page
     And I press "Continue your attempt"
     Then I should see "Question 1"
