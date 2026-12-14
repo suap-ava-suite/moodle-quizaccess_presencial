@@ -43,6 +43,40 @@ final class quiz_availability {
     }
 
     /**
+     * Resolve current student dates using Moodle's individual and group override rules.
+     *
+     * @param int $quizid Quiz identifier.
+     * @param int $userid Student identifier.
+     * @param \stdClass|null $configuration Already loaded configuration, optionally locked.
+     * @return \stdClass|null Enabled configuration with the student's effective dates.
+     */
+    public static function for_student(int $quizid, int $userid, ?\stdClass $configuration = null): ?\stdClass {
+        global $CFG, $DB, $USER;
+
+        require_once($CFG->dirroot . '/mod/quiz/lib.php');
+        $configuration ??= self::get_configuration($quizid);
+        if (!$configuration) {
+            return null;
+        }
+        $quiz = $DB->get_record('quiz', ['id' => $quizid], '*', MUST_EXIST);
+        $actor = $USER;
+        try {
+            // Moodle filters group membership by the viewer. Resolve the student's own
+            // availability even when the operator cannot see their groups or course.
+            if ((int) $USER->id !== $userid) {
+                $USER = \core_user::get_user($userid, '*', MUST_EXIST);
+            }
+            $quiz = quiz_update_effective_access($quiz, $userid);
+        } finally {
+            $USER = $actor;
+        }
+        $effective = clone $configuration;
+        $effective->timeopen = (int) $quiz->timeopen;
+        $effective->timeclose = (int) $quiz->timeclose;
+        return $effective;
+    }
+
+    /**
      * Check whether the enabled configuration currently permits operational decisions.
      *
      * @param \stdClass|null $configuration Current quiz configuration.

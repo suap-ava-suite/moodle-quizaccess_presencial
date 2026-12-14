@@ -431,6 +431,28 @@ class behat_quizaccess_presencial extends behat_base {
     }
 
     /**
+     * Close general availability without changing any existing student override.
+     *
+     * @Given the general availability of :quizname has ended
+     * @param string $quizname Quiz name.
+     */
+    public function the_general_availability_has_ended(string $quizname): void {
+        global $CFG, $DB;
+
+        require_once($CFG->dirroot . '/mod/quiz/lib.php');
+        $quizid = $DB->get_field('quiz', 'id', ['name' => $quizname], MUST_EXIST);
+        $quiz = \mod_quiz\quiz_settings::create($quizid)->get_quiz();
+        $quiz->coursemodule = get_coursemodule_from_instance('quiz', $quizid)->id;
+        // Native quiz pages still use system time; keep both clocks after the general closing.
+        $now = min(time(), \core\di::get(\core\clock::class)->time());
+        $quiz->timeopen = $now - HOURSECS;
+        $quiz->timeclose = $now - 1;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        quiz_update_instance($quiz, null);
+    }
+
+    /**
      * Start from either a logged-out browser or Moodle's visitor account.
      *
      * @Given I start the invitation journey with :session

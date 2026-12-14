@@ -42,6 +42,7 @@ final class qr_authorization {
                 MUST_EXIST
             );
             $now = \core\di::get(\core\clock::class)->time();
+            $configuration = quiz_availability::for_student($request->quizid, (int) $record->userid, $configuration);
             if (!quiz_availability::is_active($configuration, $now)) {
                 return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
             }
