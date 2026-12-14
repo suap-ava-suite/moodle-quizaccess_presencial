@@ -29,6 +29,10 @@ global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 require_once($CFG->dirroot . '/mod/quiz/lib.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(release_request_service::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(applications::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(operational_queue::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(qr_authorization::class)]
 /**
  * Effective student availability through release and application-panel operations.
  *
@@ -40,10 +44,6 @@ require_once($CFG->dirroot . '/mod/quiz/lib.php');
  * @covers     \quizaccess_presencial\local\operational_queue
  * @covers     \quizaccess_presencial\local\qr_authorization
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(release_request_service::class)]
-#[\PHPUnit\Framework\Attributes\CoversClass(applications::class)]
-#[\PHPUnit\Framework\Attributes\CoversClass(operational_queue::class)]
-#[\PHPUnit\Framework\Attributes\CoversClass(qr_authorization::class)]
 final class effective_availability_test extends \advanced_testcase {
     /**
      * Student exceptions permit decisions before opening and after closing.
