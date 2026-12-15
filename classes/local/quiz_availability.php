@@ -51,28 +51,82 @@ final class quiz_availability {
      * @return \stdClass|null Enabled configuration with the student's effective dates.
      */
     public static function for_student(int $quizid, int $userid, ?\stdClass $configuration = null): ?\stdClass {
-        global $CFG, $DB, $USER;
+        return self::for_students($quizid, [$userid], $configuration)[$userid] ?? null;
+    }
 
-        require_once($CFG->dirroot . '/mod/quiz/lib.php');
+    /**
+     * Resolve dates in bulk without changing the authenticated user or loading user profiles.
+     *
+     * Individual non-null values take precedence over group values, as in
+     * quiz_update_effective_access(). Group opening uses the minimum; closing uses
+     * the maximum, with zero meaning no bound. Membership is independent of the operator.
+     *
+     * @param int $quizid Quiz identifier.
+     * @param int[] $userids Student identifiers.
+     * @param \stdClass|null $configuration Already loaded general configuration.
+     * @return \stdClass[] Configurations keyed by student id.
+     */
+    public static function for_students(int $quizid, array $userids, ?\stdClass $configuration = null): array {
+        global $DB;
+
         $configuration ??= self::get_configuration($quizid);
-        if (!$configuration) {
-            return null;
+        if (!$configuration || !$userids) {
+            return [];
         }
-        $quiz = $DB->get_record('quiz', ['id' => $quizid], '*', MUST_EXIST);
-        $actor = $USER;
+        $userids = array_unique($userids);
+        [$usersql, $userparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'overrideuser');
+        [$membersql, $memberparams] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'overridemember');
+        $records = $DB->get_recordset_sql(
+            "SELECT o.userid, gm.userid AS memberid, o.timeopen, o.timeclose, g.visibility, g.courseid
+               FROM {quiz_overrides} o
+          LEFT JOIN {groups} g ON g.id = o.groupid
+          LEFT JOIN {groups_members} gm ON gm.groupid = o.groupid AND gm.userid {$membersql}
+              WHERE o.quiz = :quizid AND (o.userid {$usersql} OR gm.id IS NOT NULL)",
+            array_merge(['quizid' => $quizid], $userparams, $memberparams),
+        );
+        $individual = [];
+        $groups = [];
+        $viewhidden = [];
         try {
-            // Moodle filters group membership by the viewer. Resolve the student's own
-            // availability even when the operator cannot see their groups or course.
-            if ((int) $USER->id !== $userid) {
-                $USER = \core_user::get_user($userid, '*', MUST_EXIST);
+            foreach ($records as $record) {
+                if ($record->userid) {
+                    $individual[$record->userid] = $record;
+                    continue;
+                }
+                // Members see their own MEMBERS/OWN groups. Fully hidden groups still
+                // require the student's capability, as in Moodle's group membership API.
+                if ((int) $record->visibility === GROUPS_VISIBILITY_NONE) {
+                    $viewhidden[$record->memberid] ??= has_capability(
+                        'moodle/course:viewhiddengroups',
+                        \context_course::instance($record->courseid),
+                        $record->memberid,
+                    );
+                    if (!$viewhidden[$record->memberid]) {
+                        continue;
+                    }
+                }
+                foreach (['timeopen', 'timeclose'] as $field) {
+                    if ($record->$field === null) {
+                        continue;
+                    }
+                    $value = (int) $record->$field;
+                    $previous = $groups[$record->memberid][$field] ?? $value;
+                    $groups[$record->memberid][$field] = $field === 'timeopen'
+                        ? min($previous, $value)
+                        : ($previous === 0 || $value === 0 ? 0 : max($previous, $value));
+                }
             }
-            $quiz = quiz_update_effective_access($quiz, $userid);
         } finally {
-            $USER = $actor;
+            $records->close();
         }
-        $effective = clone $configuration;
-        $effective->timeopen = (int) $quiz->timeopen;
-        $effective->timeclose = (int) $quiz->timeclose;
+        $effective = [];
+        foreach ($userids as $userid) {
+            $effective[$userid] = clone $configuration;
+            foreach (['timeopen', 'timeclose'] as $field) {
+                $effective[$userid]->$field = (int) ($individual[$userid]->$field
+                    ?? $groups[$userid][$field] ?? $configuration->$field);
+            }
+        }
         return $effective;
     }
 

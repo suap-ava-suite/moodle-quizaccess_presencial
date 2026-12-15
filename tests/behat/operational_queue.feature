@@ -139,7 +139,7 @@ Feature: Decide requests in the operational queue
     Then I should see "Authorized" in the "Student One" "table_row"
 
   @javascript @effective_availability
-  Scenario: O estudante com fechamento estendido recebe liberação após o fechamento geral
+  Scenario: A student with an extended closing receives release after general closing
     Given the following "mod_quiz > user overrides" exist:
       | quiz   | user     | timeclose            |
       | Quiz 1 | student1 | ## 1 January 2099 ## |

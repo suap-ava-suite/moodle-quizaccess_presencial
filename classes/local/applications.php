@@ -32,7 +32,32 @@ final class applications {
      * @return bool Whether an eligible account has a delegation to a discoverable application.
      */
     public static function has_delegations(): bool {
-        return self::find(0, 1, null, true)['total'] > 0;
+        global $DB, $USER;
+
+        if (!applicator_eligibility::is_eligible_user((int) $USER->id)) {
+            return false;
+        }
+        $now = \core\di::get(\core\clock::class)->time();
+        [$from, $delegated, $params] = self::query((int) $USER->id);
+        $from .= " AND {$delegated}";
+        $params['now'] = $now;
+        if ($DB->record_exists_sql("SELECT 1 {$from} AND (q.timeclose = 0 OR q.timeclose > :now)", $params)) {
+            return true;
+        }
+        $candidates = $DB->get_recordset_sql(
+            "SELECT q.id {$from} AND q.timeclose > 0 AND q.timeclose <= :now AND " . self::has_active_requests_sql(),
+            $params,
+        );
+        try {
+            foreach ($candidates as $candidate) {
+                if (operational_queue::select_requests((int) $candidate->id, $now, 0, 1)['total']) {
+                    return true;
+                }
+            }
+        } finally {
+            $candidates->close();
+        }
+        return false;
     }
 
     /**
@@ -44,7 +69,8 @@ final class applications {
      *     Each item includes state (current, future or teacher), canoperate and pendingcount.
      */
     public static function get_page(int $page = 0, int $pagesize = 20): array {
-        return self::find(max(0, $page), max(1, min(100, $pagesize)));
+        $result = self::find(max(0, $page), max(1, min(100, $pagesize)), null, 0, 1);
+        return ['total' => $result['total'], 'items' => $result['items']];
     }
 
     /**
@@ -73,6 +99,15 @@ final class applications {
     }
 
     /**
+     * Cheap candidate filter excluding historical quizzes without current requests.
+     *
+     * @return string SQL expression referring to the outer quiz alias q.
+     */
+    private static function has_active_requests_sql(): string {
+        return "EXISTS (SELECT 1 FROM {quizaccess_presencial_req} r WHERE r.quizid = q.id AND r.active = 1)";
+    }
+
+    /**
      * Resolve application authority without requiring academic access.
      *
      * @param \stdClass $application Quiz module and effective delegation from discovery.
@@ -88,10 +123,17 @@ final class applications {
      * @param int $page Zero-based page.
      * @param int $pagesize Items per page.
      * @param int|null $cmid Restrict to one application when opening its page.
-     * @param bool $delegatedonly Restrict navigation discovery to delegated applications.
+     * @param int|null $queuepage Select a queue page when opening a panel.
+     * @param int $queuesize Queue page size.
      * @return array Total and paginated items.
      */
-    private static function find(int $page, int $pagesize, ?int $cmid = null, bool $delegatedonly = false): array {
+    private static function find(
+        int $page,
+        int $pagesize,
+        ?int $cmid = null,
+        ?int $queuepage = null,
+        int $queuesize = 20,
+    ): array {
         global $DB, $USER;
 
         if (!applicator_eligibility::is_eligible_user((int) $USER->id)) {
@@ -99,13 +141,11 @@ final class applications {
         }
         $now = \core\di::get(\core\clock::class)->time();
         [$from, $delegated, $params] = self::query((int) $USER->id);
+        $from .= ' AND ((q.timeclose = 0 OR q.timeclose > :discoverytime) OR ' . self::has_active_requests_sql() . ')';
+        $params['discoverytime'] = $now;
         if ($cmid !== null) {
             $from .= ' AND cm.id = :cmid';
             $params['cmid'] = $cmid;
-        }
-        if ($delegatedonly) {
-            $from .= " AND " . str_replace(':userid', ':navigationuserid', $delegated);
-            $params['navigationuserid'] = (int) $USER->id;
         }
         $contextcolumns = \context_helper::get_preload_record_columns_sql('ctx');
         $candidates = $DB->get_recordset_sql(
@@ -119,11 +159,13 @@ final class applications {
             foreach ($candidates as $candidate) {
                 \context_helper::preload_from_record($candidate);
                 if (self::can_access($candidate)) {
-                    $requests = operational_queue::get_actionable_requests((int) $candidate->quizid, $now);
-                    if (quiz_availability::has_ended($candidate, $now) && !$requests) {
-                        continue;
+                    if (quiz_availability::has_ended($candidate, $now)) {
+                        $selection = operational_queue::select_requests((int) $candidate->quizid, $now, $queuepage, $queuesize);
+                        if (!$selection['total']) {
+                            continue;
+                        }
+                        $queues[$candidate->quizid] = $selection;
                     }
-                    $queues[$candidate->quizid] = $requests;
                     $quizids[] = (int) $candidate->quizid;
                 }
             }
@@ -150,17 +192,19 @@ final class applications {
                 continue;
             }
             $item = (array) $record;
-            $requests = $queues[$record->quizid];
-            $item['canoperate'] = (int) $record->timeopen <= $now || !empty($requests);
-            $item['pendingcount'] = count(array_filter(
-                $requests,
-                static fn($request): bool => $request->state === release_request::STATE_PENDING,
-            ));
+            $selection = $queues[$record->quizid] ??= operational_queue::select_requests(
+                (int) $record->quizid,
+                $now,
+                $queuepage,
+                $queuesize,
+            );
+            $item['canoperate'] = (int) $record->timeopen <= $now || $selection['total'] > 0;
+            $item['pendingcount'] = $selection['pendingcount'];
             $item['state'] = $record->delegated ? ($item['canoperate'] ? 'current' : 'future') : 'teacher';
             unset($item['delegated']);
             $items[] = $item;
         }
-        return ['total' => count($quizids), 'items' => $items];
+        return ['total' => count($quizids), 'items' => $items, 'queues' => $queues];
     }
 
     /**
@@ -171,9 +215,23 @@ final class applications {
      * @throws \moodle_exception When the current user has no operational access.
      */
     public static function get_application(int $cmid): array {
-        $items = self::find(0, 1, $cmid)['items'];
-        if ($items) {
-            return $items[0];
+        return self::get_panel($cmid)['application'];
+    }
+
+    /**
+     * Authorize application access and reuse its queue selection for panel rendering.
+     *
+     * @param int $cmid Quiz course-module id.
+     * @param int $page Zero-based queue page.
+     * @param int $pagesize Queue page size.
+     * @return array Application metadata and requests, without student identity fields.
+     * @throws \moodle_exception When the current user has no operational access.
+     */
+    public static function get_panel(int $cmid, int $page = 0, int $pagesize = 20): array {
+        $result = self::find(0, 1, $cmid, max(0, $page), max(1, min(100, $pagesize)));
+        if ($result['items']) {
+            $application = $result['items'][0];
+            return ['application' => $application, 'requests' => $result['queues'][$application['quizid']]];
         }
         throw new \moodle_exception('applicationaccessdenied', 'quizaccess_presencial');
     }

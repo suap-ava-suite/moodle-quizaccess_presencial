@@ -20,6 +20,7 @@ use quizaccess_presencial\local\applications;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\operational_queue;
 use quizaccess_presencial\local\qr_authorization;
+use quizaccess_presencial\local\quiz_availability;
 use quizaccess_presencial\local\release_request;
 use quizaccess_presencial\local\release_request_service;
 
@@ -33,6 +34,8 @@ require_once($CFG->dirroot . '/mod/quiz/lib.php');
 #[\PHPUnit\Framework\Attributes\CoversClass(applications::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(operational_queue::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(qr_authorization::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(quiz_availability::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(delegation_manager::class)]
 /**
  * Effective student availability through release and application-panel operations.
  *
@@ -43,6 +46,8 @@ require_once($CFG->dirroot . '/mod/quiz/lib.php');
  * @covers     \quizaccess_presencial\local\applications
  * @covers     \quizaccess_presencial\local\operational_queue
  * @covers     \quizaccess_presencial\local\qr_authorization
+ * @covers     \quizaccess_presencial\local\quiz_availability
+ * @covers     \quizaccess_presencial\local\delegation_manager
  */
 final class effective_availability_test extends \advanced_testcase {
     /**
@@ -203,8 +208,120 @@ final class effective_availability_test extends \advanced_testcase {
             $this->assertContains($exception->errorcode, ['nopermissions', 'authorizationperiodinactive']);
         }
         $this->assertNotSame(release_request::STATE_AUTHORIZED, $service->get($request->id)->state);
+        $this->setUser($applicator);
         $this->assertFalse(applications::has_delegations());
         $this->assertFalse($service->begin_authorized_attempt($quiz->id, $student->id, 1));
+    }
+
+    /**
+     * A postponed individual opening retires existing requests on polling or expiration.
+     *
+     * @dataProvider revisable_state_provider
+     * @param string $state Current operational state.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('revisable_state_provider')]
+    public function test_postponed_opening_expires_existing_requests(string $state): void {
+        $this->resetAfterTest();
+        $this->mock_clock_with_frozen(1_800_000_000);
+        [$quiz, $student] = $this->create_application('group');
+        $service = new release_request_service();
+        $polled = $service->ensure_pending($quiz->id, $student->id, 1);
+        $scheduled = $service->ensure_pending($quiz->id, $student->id, 2);
+        foreach ([$polled, $scheduled] as $request) {
+            if ($state === 'authorized') {
+                $service->authorize($request->id);
+            } else if ($state === 'rejected') {
+                $service->reject($request->id, 'Check identity.');
+            }
+        }
+        self::getDataGenerator()->get_plugin_generator('mod_quiz')->create_override([
+            'quiz' => $quiz->id, 'userid' => $student->id, 'timeopen' => 1_800_000_030,
+        ]);
+        $this->assertSame(release_request::STATE_EXPIRED, $service->read_status($polled->id, $student->id)->state);
+        $this->assertSame(1, $service->expire_due());
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($scheduled->id)->state);
+        $this->assertSame(0, $service->expire_due());
+    }
+
+    /**
+     * Bulk availability preserves individual precedence, unbounded group dates and the operator's session.
+     */
+    public function test_group_dates_are_combined_per_student_without_changing_the_operator(): void {
+        global $USER;
+
+        $this->resetAfterTest();
+        $this->mock_clock_with_frozen(1_800_000_000);
+        [$quiz, $student, , $applicator] = $this->create_application('group');
+        $generator = self::getDataGenerator();
+        $other = $generator->create_user();
+        $generator->enrol_user($other->id, $quiz->course, 'student');
+        $ordinary = $generator->create_user();
+        $group = $generator->create_group(['courseid' => $quiz->course, 'visibility' => GROUPS_VISIBILITY_MEMBERS]);
+        foreach ([$student, $other] as $member) {
+            $generator->create_group_member(['groupid' => $group->id, 'userid' => $member->id]);
+        }
+        $generator->get_plugin_generator('mod_quiz')->create_override([
+            'quiz' => $quiz->id, 'groupid' => $group->id, 'timeopen' => 0, 'timeclose' => 0,
+        ]);
+        $generator->get_plugin_generator('mod_quiz')->create_override([
+            'quiz' => $quiz->id, 'userid' => $student->id, 'timeclose' => 1_800_000_060,
+        ]);
+        $this->setUser($applicator);
+        has_capability('mod/quiz:manage', \context_module::instance($quiz->cmid));
+        $operator = $USER;
+        $access = $USER->access;
+        $availability = quiz_availability::for_students($quiz->id, [$student->id, $other->id, $ordinary->id]);
+
+        $this->assertSame(0, $availability[$student->id]->timeopen);
+        $this->assertSame(1_800_000_060, $availability[$student->id]->timeclose);
+        $this->assertSame(0, $availability[$other->id]->timeopen);
+        $this->assertSame(0, $availability[$other->id]->timeclose);
+        $this->assertSame(1_799_996_400, $availability[$ordinary->id]->timeopen);
+        $this->assertSame(1_799_999_999, $availability[$ordinary->id]->timeclose);
+        $this->assertSame($operator, $USER);
+        $this->assertSame($access, $USER->access);
+    }
+
+    /**
+     * Fully hidden group exceptions follow the student's capability, independently of the operator.
+     *
+     * @dataProvider hidden_group_provider
+     * @param bool $viewhidden Whether the student can see fully hidden groups.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('hidden_group_provider')]
+    public function test_hidden_group_dates_follow_student_permissions(bool $viewhidden): void {
+        $this->resetAfterTest();
+        [$quiz, , , $applicator] = $this->create_application('group');
+        $generator = self::getDataGenerator();
+        $student = $generator->create_user();
+        $generator->enrol_user($student->id, $quiz->course, 'student');
+        $group = $generator->create_group(['courseid' => $quiz->course, 'visibility' => GROUPS_VISIBILITY_NONE]);
+        $generator->create_group_member(['groupid' => $group->id, 'userid' => $student->id]);
+        $generator->get_plugin_generator('mod_quiz')->create_override([
+            'quiz' => $quiz->id, 'groupid' => $group->id, 'timeopen' => 0, 'timeclose' => 0,
+        ]);
+        if ($viewhidden) {
+            $roleid = create_role('Hidden groups', 'hiddengroups', '');
+            $context = \context_course::instance($quiz->course);
+            assign_capability('moodle/course:viewhiddengroups', CAP_ALLOW, $roleid, $context);
+            role_assign($roleid, $student->id, $context);
+        }
+        $this->setUser($student);
+        $native = quiz_update_effective_access(clone $quiz, $student->id);
+        $this->setUser($applicator);
+        $effective = quiz_availability::for_student($quiz->id, $student->id);
+        $this->assertSame((int) $native->timeopen, $effective->timeopen);
+        $this->assertSame((int) $native->timeclose, $effective->timeclose);
+        $this->assertSame($viewhidden ? 0 : 1_799_999_999, $effective->timeclose);
+    }
+
+    /**
+     * Supply both student permissions for fully hidden groups.
+     *
+     * @return array Capability states.
+     */
+    public static function hidden_group_provider(): array {
+        return [[false], [true]];
     }
 
     /**
