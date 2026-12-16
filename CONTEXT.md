@@ -13,7 +13,7 @@ Um usuário que possui a permissão contextual para administrar o Questionário,
 _Avoid_: Gestor do Questionário, professor-editor
 
 **Liberação Presencial**:
-A capacidade que condiciona o início de uma tentativa de Questionário a uma decisão presencial válida e permite delegar essa operação a usuários autenticados.
+A capacidade que condiciona o início de uma tentativa de Questionário a uma decisão presencial válida ou a uma Pré-autorização vigente e permite delegar essa operação a usuários autenticados.
 _Avoid_: mecanismo de autorização presencial, autorização presencial (quando se referir à capacidade completa)
 
 **Aplicador**:
@@ -37,12 +37,16 @@ O intervalo em que o Moodle permite que um estudante específico inicie uma tent
 _Avoid_: período do estudante, período da exceção
 
 **Solicitação de liberação**:
-O pedido temporário criado automaticamente quando um estudante presente no laboratório tenta iniciar sua próxima tentativa de um Questionário sujeito à Liberação Presencial. Ele expira após 15 minutos se não for decidido, ou antes, no fim da Disponibilidade efetiva do estudante, e cliques repetidos retornam à mesma solicitação pendente sem renovar esse prazo; desabilitar a Liberação Presencial encerra-o definitivamente.
+O pedido temporário criado automaticamente quando um estudante tenta iniciar sua próxima tentativa de um Questionário sujeito à Liberação Presencial. Normalmente aguarda a decisão de um Professor ou Aplicador presente; quando o estudante tem Pré-autorização vigente, nasce já decidido, sem admitir revisão. Pendente, ele expira após 15 minutos se não for decidido, ou antes, no fim da Disponibilidade efetiva do estudante, e cliques repetidos retornam à mesma solicitação pendente sem renovar esse prazo; desabilitar a Liberação Presencial encerra-o definitivamente.
 _Avoid_: solicitação de prova, pedido de acesso ao curso
 
 **Autorização de tentativa**:
 A decisão temporária e de uso único que permite ao estudante iniciar sua próxima tentativa, com validade administrativa padrão de 5 minutos. Uma autorização já reclamada para iniciar uma tentativa conclui essa criação antes de ser consumida; desabilitar a Liberação Presencial encerra apenas autorizações ainda não reclamadas, e retomar uma tentativa criada não exige nova autorização.
 _Avoid_: autorização do estudante, autorização permanente do Questionário
+
+**Pré-autorização**:
+A decisão antecipada de um Professor que dispensa um estudante específico, ou os membros atuais de um grupo da disciplina, da decisão presencial em um Questionário, sem motivo registrado. Não é uma Autorização de tentativa: a cada nova tentativa, gera uma Autorização de tentativa de uso único. Como a Delegação, não tem datas próprias: produz efeito somente dentro da Disponibilidade efetiva do estudante, acompanha as datas atuais do Questionário, inclusive quando ele é reaberto, e tem o efeito interrompido enquanto a Liberação Presencial estiver desabilitada; somente a revogação a encerra, e uma nova concessão cria outra Pré-autorização.
+_Avoid_: dispensa, liberação domiciliar, autorização permanente, isenção da regra
 
 **Decisão vigente**:
 A decisão mais recente sobre uma Solicitação de liberação ainda revisável. Ela substitui operacionalmente a decisão anterior, enquanto cada alteração permanece registrada como evento no log do Moodle.
@@ -61,7 +65,7 @@ A página autônoma do Moodle em que um Aplicador encontra os Questionários com
 _Avoid_: painel da disciplina, painel de coordenação
 
 **Fila operacional**:
-O conjunto paginado de Solicitações de liberação que ainda admitem ação do Aplicador. Em cada Questionário, solicitações pendentes aparecem da mais antiga para a mais recente, seguidas das decisões ainda revisáveis da mais recente para a mais antiga. Solicitações consumidas, expiradas ou definitivas permanecem somente nos registros de auditoria.
+O conjunto paginado de Solicitações de liberação que ainda admitem ação do Aplicador. Em cada Questionário, solicitações pendentes aparecem da mais antiga para a mais recente, seguidas das decisões ainda revisáveis da mais recente para a mais antiga. Solicitações consumidas, expiradas ou definitivas, assim como as decididas por Pré-autorização, permanecem somente nos registros de auditoria.
 _Avoid_: histórico do Aplicador, lista completa de solicitações
 
 **Identidade operacional do estudante**:
