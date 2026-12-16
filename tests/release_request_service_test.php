@@ -103,6 +103,8 @@ final class release_request_service_test extends \advanced_testcase {
         // The fixtures must be committed so both child processes can see them on PostgreSQL.
         $this->preventResetByRollback();
         [$quiz, $student] = $this->create_enabled_quiz_and_student();
+        // Moodle tracks writes per process; include child-created requests in resetAfterTest().
+        \phpunit_util::$tableupdated['quizaccess_presencial_req'] = true;
 
         $bootstrap = var_export($CFG->dirroot . '/lib/phpunit/bootstrap.php', true);
         // Moodle 5.1+ keeps Composer dependencies above the public dirroot.

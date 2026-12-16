@@ -36,9 +36,9 @@ $string['applicationstate_current'] = 'Current';
 $string['applicationstate_future'] = 'Future';
 $string['applicationstate_help'] = 'Indicates how you access the quiz application:
 
-* Current: you have an active application delegation and the quiz availability period has started.
-* Future: you have an application delegation, but the quiz availability period has not started.
-* Direct quiz management: your access comes from permission to manage the quiz and does not require an application delegation. The Application panel can be operated once the quiz availability period starts.';
+* Current: you have an active application delegation and the quiz availability period has started or the operational queue contains requests within effective student availability.
+* Future: you have an application delegation, but the quiz availability period has not started and the operational queue is empty.
+* Direct quiz management: your access comes from permission to manage the quiz and does not require an application delegation. Decisions in the Application panel respect effective availability for each student, including individual and group overrides.';
 $string['applicationstate_teacher'] = 'Direct quiz management';
 $string['applicators'] = 'Eligible accounts';
 $string['authorisationvalidity'] = 'Attempt authorisation validity';

@@ -25,41 +25,120 @@ namespace quizaccess_presencial\local;
  */
 final class operational_queue {
     /**
-     * Read actionable requests and only the permitted operational identity.
+     * Select actionable requests using each student's current Moodle availability.
      *
-     * @param int $cmid Quiz course-module id.
-     * @param int $page Zero-based page.
-     * @param int $pagesize Page size, at most 100.
-     * @return array Total and ordered items. Future applications expose no student data.
+     * This selection contains no profile fields. Callers must check application authority
+     * before exposing identities, and paginate this result before loading those fields.
+     *
+     * @param int $quizid Quiz identifier.
+     * @param int $now Current timestamp shared with application discovery.
+     * @return \stdClass[] Ordered requests that still admit decisions.
      */
-    public static function get_page(int $cmid, int $page = 0, int $pagesize = 20): array {
-        global $DB, $PAGE;
+    public static function get_actionable_requests(int $quizid, int $now): array {
+        return self::select_requests($quizid, $now)['items'];
+    }
 
-        $application = applications::get_application($cmid);
-        if (!$application['canoperate']) {
-            return ['total' => 0, 'items' => []];
+    /**
+     * Select queue metadata and optionally a page, before reading student identities.
+     *
+     * Quizzes without overrides use SQL counts and pagination. Overrides are resolved
+     * for the selected students in bulk, then filtered before applying pagination.
+     *
+     * @param int $quizid Quiz identifier.
+     * @param int $now Current timestamp.
+     * @param int|null $page Zero-based page, or null for the complete selection.
+     * @param int $pagesize Page size.
+     * @return array Total, pending count and ordered request records.
+     */
+    public static function select_requests(int $quizid, int $now, ?int $page = null, int $pagesize = 20): array {
+        global $DB;
+
+        $empty = ['total' => 0, 'pendingcount' => 0, 'items' => []];
+        $configuration = quiz_availability::get_configuration($quizid);
+        if (!$configuration || !$configuration->enabled) {
+            return $empty;
         }
-        $now = \core\di::get(\core\clock::class)->time();
+        $hasoverrides = $DB->record_exists('quiz_overrides', ['quiz' => $quizid]);
+        if (!$hasoverrides && !quiz_availability::is_active($configuration, $now)) {
+            return $empty;
+        }
         $from = "FROM {quizaccess_presencial_req} r
                  JOIN {user} u ON u.id = r.userid
                 WHERE r.quizid = :quizid AND r.active = 1
                   AND (r.state = :rejected OR (r.state IN (:pending, :authorized) AND r.expiresat > :now))
                   AND NOT EXISTS (SELECT 1 FROM {quiz_attempts} a
                        WHERE a.quiz = r.quizid AND a.userid = r.userid AND a.attempt = r.attemptnumber AND a.preview = 0)";
-        $params = ['quizid' => $application['quizid'], 'now' => $now,
+        $params = ['quizid' => $quizid, 'now' => $now,
             'pending' => release_request::STATE_PENDING, 'authorized' => release_request::STATE_AUTHORIZED,
             'rejected' => release_request::STATE_REJECTED];
-        $total = (int) $DB->count_records_sql("SELECT COUNT(1) {$from}", $params);
-        // Apply pagination before loading identity fields, including custom profile fields.
+        $offset = 0;
+        $limit = 0;
+        if (!$hasoverrides && $page !== null) {
+            $counts = $DB->get_record_sql(
+                "SELECT COUNT(1) AS total, SUM(CASE WHEN r.state = 'pending' THEN 1 ELSE 0 END) AS pendingcount {$from}",
+                $params,
+            );
+            if (!$counts->total) {
+                return $empty;
+            }
+            $offset = max(0, $page) * $pagesize;
+            $limit = $pagesize;
+        }
         $records = $DB->get_records_sql(
-            "SELECT r.* {$from}
+            "SELECT r.id, r.quizid, r.userid, r.state, r.rejectionreason, r.timecreated, r.timemodified, r.expiresat {$from}
              ORDER BY CASE WHEN r.state = 'pending' THEN 0 ELSE 1 END ASC,
                       CASE WHEN r.state = 'pending' THEN r.timecreated ELSE 0 END ASC,
                       CASE WHEN r.state = 'pending' THEN 0 ELSE r.timemodified END DESC, r.id ASC",
             $params,
-            max(0, $page) * max(1, min(100, $pagesize)),
-            max(1, min(100, $pagesize)),
+            $offset,
+            $limit,
         );
+        if ($hasoverrides) {
+            $availability = quiz_availability::for_students($quizid, array_column($records, 'userid'), $configuration);
+            $records = array_filter($records, static fn($record): bool =>
+                quiz_availability::is_active($availability[$record->userid], $now));
+        }
+        if ($hasoverrides || $page === null) {
+            $counts = (object) [
+                'total' => count($records),
+                'pendingcount' => count(array_filter($records, static fn($record): bool =>
+                    $record->state === release_request::STATE_PENDING)),
+            ];
+            if ($page !== null) {
+                $records = array_slice($records, max(0, $page) * $pagesize, $pagesize);
+            }
+        }
+        return ['total' => (int) $counts->total, 'pendingcount' => (int) $counts->pendingcount, 'items' => $records];
+    }
+
+    /**
+     * Read actionable requests and only the permitted operational identity.
+     *
+     * @param int $cmid Quiz course-module id.
+     * @param int $page Zero-based page.
+     * @param int $pagesize Page size, at most 100.
+     * @return array Total and ordered items. Only students currently within effective availability appear.
+     */
+    public static function get_page(int $cmid, int $page = 0, int $pagesize = 20): array {
+        return self::get_panel($cmid, $page, $pagesize)['queue'];
+    }
+
+    /**
+     * Read application metadata and its queue with a single authorized selection.
+     *
+     * @param int $cmid Quiz course-module id.
+     * @param int $page Zero-based page.
+     * @param int $pagesize Page size, at most 100.
+     * @return array Application metadata and paginated operational identities.
+     */
+    public static function get_panel(int $cmid, int $page = 0, int $pagesize = 20): array {
+        global $DB, $PAGE;
+
+        $panel = applications::get_panel($cmid, max(0, $page), max(1, min(100, $pagesize)));
+        $application = $panel['application'];
+        $selection = $panel['requests'];
+        // Selection is already paginated before loading any identity fields.
+        $records = $selection['items'];
         $context = \context_module::instance($cmid);
         $fields = \core_user\fields::for_identity($context)->with_name()->with_userpic()->get_sql('u', true);
         $identityfields = \core_user\fields::get_identity_fields($context);
@@ -89,6 +168,6 @@ final class operational_queue {
                 'expiresat' => (int) $record->expiresat,
             ];
         }
-        return ['total' => $total, 'items' => $items];
+        return ['application' => $application, 'queue' => ['total' => $selection['total'], 'items' => $items]];
     }
 }

@@ -571,7 +571,7 @@ final class configuration_lifecycle_test extends \advanced_testcase {
     }
 
     /**
-     * Refusing a new request after the period ends immediately audits all unused releases once.
+     * A period-end refusal expires only the student's own release and audits it once.
      */
     public function test_ended_period_refusal_materializes_request_expiration(): void {
         $this->resetAfterTest();
@@ -596,7 +596,15 @@ final class configuration_lifecycle_test extends \advanced_testcase {
 
         $clock->bump(120);
         $this->assert_refused(fn() => $service->ensure_pending($quiz->id, $newstudent->id, 1), 'authorizationperiodinactive');
-        // Read persisted state before any query that could itself materialize expiration.
+        $this->assertSame(release_request::STATE_PENDING, $service->get($pending->id)->state);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $service->get($authorized->id)->state);
+        $this->assertCount(0, $sink->get_events());
+
+        $this->assert_refused(fn() => $service->ensure_pending($quiz->id, $pendingstudent->id, 1), 'authorizationperiodinactive');
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($pending->id)->state);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $service->get($authorized->id)->state);
+        $this->assertFalse($service->begin_authorized_attempt($quiz->id, $authorizedstudent->id, 1));
+        // Check persisted state before polling or the scheduled task can expire anything.
         foreach ([$pending, $authorized] as $request) {
             $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
             $this->assertCount(1, array_filter($sink->get_events(), fn($event) =>

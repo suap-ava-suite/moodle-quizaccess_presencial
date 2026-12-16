@@ -176,17 +176,26 @@ final class delegation_manager {
      * @param int $quizid Quiz id.
      * @param int $userid User id.
      * @param int|null $now Current timestamp.
-     * @return bool Whether a non-revoked delegation produces effect during the current configured period.
+     * @param int|null $studentid Student whose effective availability governs a decision.
+     * @return bool Whether a non-revoked delegation produces effect during the applicable period.
      */
-    public static function is_active_applicator(int $quizid, int $userid, ?int $now = null): bool {
+    public static function is_active_applicator(
+        int $quizid,
+        int $userid,
+        ?int $now = null,
+        ?int $studentid = null,
+    ): bool {
         global $DB;
 
-        return quiz_lock::execute($quizid, function () use ($quizid, $userid, $now, $DB): bool {
+        return quiz_lock::execute($quizid, function () use ($quizid, $userid, $now, $studentid, $DB): bool {
             $now ??= \core\di::get(\core\clock::class)->time();
             if (!self::is_eligible_user($userid)) {
                 return false;
             }
             $configuration = quiz_availability::get_configuration((int) $quizid) ?: null;
+            if ($studentid !== null) {
+                $configuration = quiz_availability::for_student($quizid, $studentid, $configuration);
+            }
             return quiz_availability::is_active($configuration, $now) && $DB->record_exists(
                 'quizaccess_presencial_delegation',
                 ['quizid' => $quizid, 'userid' => $userid, 'timerevoked' => 0],

@@ -53,10 +53,10 @@ Feature: Find and open standalone applications
     And I follow "My applications" in the user menu
     Then "Help with Delegation state" "icon" should exist in the ".presencial-applications thead" "css_element"
     When I click on "Help with Delegation state" "icon" in the ".presencial-applications thead" "css_element"
-    Then I should see "Current: you have an active application delegation and the quiz availability period has started."
-    And I should see "Future: you have an application delegation, but the quiz availability period has not started."
+    Then I should see "Current: you have an active application delegation and the quiz availability period has started or the operational queue contains requests within effective student availability."
+    And I should see "Future: you have an application delegation, but the quiz availability period has not started and the operational queue is empty."
     And I should see "Direct quiz management: your access comes from permission to manage the quiz and does not require an application delegation."
-    And I should see "The Application panel can be operated once the quiz availability period starts."
+    And I should see "Decisions in the Application panel respect effective availability for each student, including individual and group overrides."
 
   Scenario: Revocation denies a known application URL in the existing session
     Given I log in as "applicator1"

@@ -356,14 +356,14 @@ final class qr_authorization_test extends \advanced_testcase {
      */
     public static function inactive_availability_provider(): array {
         return [
-            'teacher before opening' => ['future', 'teacher', 'authorizationperiodinactive', 'pending'],
-            'applicator before opening' => ['future', 'applicator', 'nopermissions', 'pending'],
+            'teacher before opening' => ['future', 'teacher', 'authorizationperiodinactive', 'expired'],
+            'applicator before opening' => ['future', 'applicator', 'nopermissions', 'expired'],
             'unprivileged account before opening' => ['future', 'unprivileged', 'nopermissions', 'pending'],
             'teacher at closing' => ['closed', 'teacher', 'qrinvalid', 'pending'],
             'applicator at closing' => ['closed', 'applicator', 'qrinvalid', 'pending'],
             'unprivileged account at closing' => ['closed', 'unprivileged', 'qrinvalid', 'pending'],
             'teacher after a closing shift' => ['shifted', 'teacher', 'authorizationperiodinactive', 'expired'],
-            'applicator after a closing shift' => ['shifted', 'applicator', 'nopermissions', 'pending'],
+            'applicator after a closing shift' => ['shifted', 'applicator', 'nopermissions', 'expired'],
             'unprivileged account after a closing shift' => ['shifted', 'unprivileged', 'nopermissions', 'pending'],
         ];
     }

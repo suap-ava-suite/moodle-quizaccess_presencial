@@ -74,8 +74,20 @@ final class release_request_service {
             throw new \moodle_exception('ruleisdisabled', 'quizaccess_presencial');
         }
 
+        // Lock an existing active request too: expiry, authorization, and another
+        // create attempt must serialize on the same row, not only on the quiz config.
+        $active = $DB->get_record_sql(
+            'SELECT * FROM {quizaccess_presencial_req}
+              WHERE quizid = :quizid AND userid = :userid AND attemptnumber = :attemptnumber
+                AND active = 1 FOR UPDATE',
+            ['quizid' => $quizid, 'userid' => $userid, 'attemptnumber' => $attemptnumber],
+        );
+
+        $configuration = quiz_availability::for_student($quizid, $userid, $configuration);
         if (quiz_availability::has_ended($configuration, $now)) {
-            $this->expire_for_quiz($quizid);
+            if ($active) {
+                $this->expire_one((int) $active->id, true);
+            }
             $tx->allow_commit();
             throw new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
         }
@@ -91,14 +103,6 @@ final class release_request_service {
             throw new \moodle_exception('requestattemptalreadyexists', 'quizaccess_presencial');
         }
 
-        // Lock an existing active request too: expiry, authorization, and another
-        // create attempt must serialize on the same row, not only on the quiz config.
-        $active = $DB->get_record_sql(
-            'SELECT * FROM {quizaccess_presencial_req}
-              WHERE quizid = :quizid AND userid = :userid AND attemptnumber = :attemptnumber
-                AND active = 1 FOR UPDATE',
-            ['quizid' => $quizid, 'userid' => $userid, 'attemptnumber' => $attemptnumber],
-        );
         if (
             $active && in_array($active->state, release_request::expirable_states(), true) &&
                 (int) $active->expiresat <= $now
@@ -120,6 +124,9 @@ final class release_request_service {
             $active = null;
         }
         if ($active) {
+            if ($active->state !== release_request::STATE_STARTING) {
+                $this->limit_request_deadline($active, $configuration);
+            }
             $tx->allow_commit();
             return new release_request($active);
         }
@@ -258,17 +265,18 @@ final class release_request_service {
             if (!applicator_eligibility::is_eligible_user((int) $USER->id)) {
                 return new \moodle_exception('applicationaccessdenied', 'quizaccess_presencial');
             }
-            if (
-                !delegation_manager::is_active_applicator($existing->quizid, (int) $USER->id, $now) &&
-                    !$this->can_manage_quiz($context)
-            ) {
+            $delegated = $DB->record_exists('quizaccess_presencial_delegation', [
+                'quizid' => $existing->quizid, 'userid' => $USER->id, 'timerevoked' => 0,
+            ]);
+            if (!$delegated && !$this->can_manage_quiz($context)) {
                 return new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
-            if (!quiz_availability::is_active($configuration ?: null, $now)) {
-                if (!$configuration || !$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
-                    $this->expire_for_quiz($existing->quizid);
-                }
-                return new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial');
+            $configuration = quiz_availability::for_student($existing->quizid, (int) $record->userid, $configuration);
+            if (!quiz_availability::is_active($configuration, $now)) {
+                $this->expire_one($requestid, true);
+                return $this->can_manage_quiz($context)
+                    ? new \moodle_exception('authorizationperiodinactive', 'quizaccess_presencial')
+                    : new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
             if (
                 empty($record->active) || !in_array($record->state, release_request::revisable_states(), true)
@@ -288,6 +296,7 @@ final class release_request_service {
             ) {
                 return new \moodle_exception('rejectionreasonrequired', 'quizaccess_presencial');
             }
+            $this->limit_request_deadline($record, $configuration);
             if ($record->state === $state && (string) ($record->rejectionreason ?? '') === $reason) {
                 return $this->get($requestid);
             }
@@ -382,7 +391,8 @@ final class release_request_service {
             ) {
                 return null;
             }
-            if ((int) $record->expiresat <= $now || quiz_availability::has_ended($configuration, $now)) {
+            $configuration = quiz_availability::for_student($request->quizid, $request->userid, $configuration);
+            if ((int) $record->expiresat <= $now || !quiz_availability::is_active($configuration, $now)) {
                 $this->transition($record, release_request::STATE_EXPIRED, $now);
                 $this->trigger_expired($request->id);
                 return null;
@@ -426,11 +436,7 @@ final class release_request_service {
         global $DB;
         return quiz_lock::execute($quizid, function () use ($quizid, $userid, $attemptnumber, $DB): bool {
             $now = $this->clock->time();
-            $configuration = quiz_availability::get_configuration((int) $quizid);
-            if (!$configuration || !$configuration->enabled || quiz_availability::has_ended($configuration, $now)) {
-                $this->expire_for_quiz($quizid);
-                return false;
-            }
+            $configuration = quiz_availability::for_student($quizid, $userid);
             $requestid = $DB->get_field('quizaccess_presencial_req', 'id', [
                 'quizid' => $quizid,
                 'userid' => $userid,
@@ -438,6 +444,12 @@ final class release_request_service {
                 'active' => 1,
                 'state' => release_request::STATE_AUTHORIZED,
             ]);
+            if (!quiz_availability::is_active($configuration, $now)) {
+                if ($requestid) {
+                    $this->expire_one((int) $requestid, true);
+                }
+                return false;
+            }
             if (!$requestid || !attempt_start_guard::acquire((int) $requestid)) {
                 return false;
             }
@@ -502,29 +514,19 @@ final class release_request_service {
      */
     public function expire_due(): int {
         global $DB;
-        $now = $this->clock->time();
-        [$statesql, $stateparams] = $DB->get_in_or_equal(
-            release_request::expirable_states(),
-            SQL_PARAMS_NAMED,
-            'state',
-        );
-        $ids = $DB->get_fieldset_sql(
-            "SELECT r.id FROM {quizaccess_presencial_req} r
-              JOIN {quizaccess_presencial} p ON p.quizid = r.quizid
-              JOIN {quiz} q ON q.id = r.quizid
-             WHERE r.active = 1 AND (
-                 (r.state {$statesql} AND r.expiresat <= :now)
-                 OR (r.state <> :starting AND (p.enabled = 0 OR (q.timeclose > 0 AND q.timeclose <= :periodend)))
-             )",
-            array_merge($stateparams, [
-                'now' => $now, 'starting' => release_request::STATE_STARTING, 'periodend' => $now,
-            ]),
-        );
+        // Effective dates can change through individual or group overrides and membership.
+        // Recheck every active request instead of prefiltering by the general quiz closing.
+        [$statesql, $params] = $DB->get_in_or_equal(release_request::active_states(), SQL_PARAMS_NAMED, 'state');
+        $records = $DB->get_recordset_select('quizaccess_presencial_req', "state {$statesql} AND active = 1", $params, '', 'id');
         $expired = 0;
-        foreach ($ids as $id) {
-            if ($this->expire_one((int) $id)) {
-                $expired++;
+        try {
+            foreach ($records as $record) {
+                if ($this->expire_one((int) $record->id)) {
+                    $expired++;
+                }
             }
+        } finally {
+            $records->close();
         }
         return $expired;
     }
@@ -540,25 +542,25 @@ final class release_request_service {
         quiz_lock::execute($quizid, function () use ($quizid, $DB): void {
             $now = $this->clock->time();
             $configuration = quiz_availability::get_configuration($quizid);
-            if (!quiz_availability::is_active($configuration, $now)) {
+            if (!$configuration || !$configuration->enabled) {
                 $this->expire_for_quiz($quizid);
                 return;
             }
             $records = $DB->get_records('quizaccess_presencial_req', ['quizid' => $quizid, 'active' => 1]);
+            $availability = quiz_availability::for_students($quizid, array_column($records, 'userid'), $configuration);
             foreach ($records as $record) {
                 if ($record->state === release_request::STATE_STARTING) {
                     continue;
                 }
-                if ($record->expiresat && (int) $record->expiresat <= $now) {
+                $effective = $availability[$record->userid];
+                if (
+                    !quiz_availability::is_active($effective, $now) ||
+                        ($record->expiresat && (int) $record->expiresat <= $now)
+                ) {
                     $this->expire_one((int) $record->id, true);
                     continue;
                 }
-                $expiry = $record->state === release_request::STATE_REJECTED
-                    ? (int) $configuration->timeclose
-                    : quiz_availability::limit_deadline((int) $record->expiresat, (int) $configuration->timeclose);
-                if ($expiry !== (int) $record->expiresat) {
-                    $DB->set_field('quizaccess_presencial_req', 'expiresat', $expiry, ['id' => $record->id]);
-                }
+                $this->limit_request_deadline($record, $effective);
             }
         });
     }
@@ -688,11 +690,13 @@ final class release_request_service {
                     'SELECT * FROM {quizaccess_presencial_req} WHERE id = :id FOR UPDATE',
                     ['id' => $requestid],
                 );
-                $configuration = $record
-                    ? quiz_availability::get_configuration((int) $record->quizid) : false;
+                $configuration = $record && !$force
+                    ? quiz_availability::for_student((int) $record->quizid, (int) $record->userid) : null;
                 $now = $this->clock->time();
-                $force = $force || !$configuration || !$configuration->enabled ||
-                    quiz_availability::has_ended($configuration, $now);
+                if ($record && $configuration && $record->state !== release_request::STATE_STARTING) {
+                    $this->limit_request_deadline($record, $configuration);
+                }
+                $force = $force || !quiz_availability::is_active($configuration, $now);
                 if ($record && $record->state === release_request::STATE_STARTING) {
                     // An abandoned claim still expires by its own lease, even after disablement.
                     $force = false;
@@ -714,6 +718,24 @@ final class release_request_service {
                 attempt_start_guard::release($requestid);
             }
         });
+    }
+
+    /**
+     * Apply current effective closing without extending a pending request or grant.
+     *
+     * @param \stdClass $record Locked request record, updated in place.
+     * @param \stdClass $configuration Effective student configuration.
+     */
+    private function limit_request_deadline(\stdClass $record, \stdClass $configuration): void {
+        global $DB;
+
+        $expiry = $record->state === release_request::STATE_REJECTED
+            ? (int) $configuration->timeclose
+            : quiz_availability::limit_deadline((int) $record->expiresat, (int) $configuration->timeclose);
+        if ($expiry !== (int) $record->expiresat) {
+            $record->expiresat = $expiry;
+            $DB->set_field('quizaccess_presencial_req', 'expiresat', $expiry, ['id' => $record->id]);
+        }
     }
 
     /**

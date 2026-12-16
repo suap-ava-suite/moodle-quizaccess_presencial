@@ -137,3 +137,33 @@ Feature: Decide requests in the operational queue
     Then I should see "Rejected" in the "Student One" "table_row"
     When I click on "Authorize" "button" in the "Student One" "table_row"
     Then I should see "Authorized" in the "Student One" "table_row"
+
+  @javascript @effective_availability
+  Scenario: A student with an extended closing receives release after general closing
+    Given the following "mod_quiz > user overrides" exist:
+      | quiz   | user     | timeclose            |
+      | Quiz 1 | student1 | ## 1 January 2099 ## |
+    And application account "applicator1" is delegated to the quizzes in course "C1"
+    And the general availability of "Quiz 1" has ended
+    And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    When I press "Attempt quiz"
+    Then I should see "Your release request is pending"
+    When I log out
+    And I log in as "applicator1"
+    And I follow "My applications" in the user menu
+    And I follow "Open application"
+    Then I should see "Student One" in the ".presencial-queue" "css_element"
+    And the operational identity should not link to student profiles
+    When I click on "Authorize" "button" in the "Student One" "table_row"
+    Then I should see "Authorized" in the "Student One" "table_row"
+    When I log out
+    And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    And I press "Attempt quiz"
+    Then I should see "Your request was authorized"
+    When I press "Start attempt"
+    Then I should see "Question 1"
+    And the release request for attempt 1 of "Quiz 1" for "student1" should be consumed
+    When I log out
+    And I log in as "applicator1"
+    Then I should not see "My applications"
+    And accessing the application panel for "Quiz 1" should be denied

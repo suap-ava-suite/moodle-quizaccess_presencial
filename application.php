@@ -22,7 +22,6 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use quizaccess_presencial\local\applications;
 use quizaccess_presencial\local\operational_queue;
 use quizaccess_presencial\local\release_request_service;
 use quizaccess_presencial\output\quiz_availability;
@@ -40,7 +39,8 @@ $PAGE->set_pagelayout('standard');
 $PAGE->set_cacheable(false);
 $PAGE->set_title(get_string('applicationpanel', 'quizaccess_presencial'));
 $PAGE->set_heading(get_string('applicationpanel', 'quizaccess_presencial'));
-$application = applications::get_application($cmid);
+$panel = operational_queue::get_panel($cmid, $page);
+$application = $panel['application'];
 $error = null;
 $submittedid = 0;
 $submittedreason = '';
@@ -67,9 +67,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             throw $exception;
         }
         $error = $exception->getMessage();
+        $panel = operational_queue::get_panel($cmid, $page);
+        $application = $panel['application'];
     }
 }
-$queue = operational_queue::get_page($cmid, $page);
+$queue = $panel['queue'];
 $PAGE->navbar->add(get_string('myapplications', 'quizaccess_presencial'), $listurl);
 $PAGE->navbar->add(get_string('applicationpanel', 'quizaccess_presencial'));
 
