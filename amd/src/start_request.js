@@ -9,13 +9,30 @@
  * Send the quiz view's ordinary start button through the post-validation request flow.
  *
  * @param {string} requestUrl Request endpoint URL.
+ * @param {boolean} preauthorized Whether native preflight must return to an authorized request.
  */
-export const init = (requestUrl) => {
+export const init = (requestUrl, preauthorized = false) => {
     document.addEventListener('click', (event) => {
         const target = event.target instanceof Element ? event.target : null;
+        const cancel = preauthorized && target ? target.closest('#mod_quiz_preflight_form [name="cancel"]') : null;
+        if (cancel) {
+            // The native view-page modal normally just hides on Cancel. Persist the student's
+            // authorized request and let the shared continuation return them to its waiting page.
+            const form = cancel.closest('form');
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            const marker = document.createElement('input');
+            marker.type = 'hidden';
+            marker.name = 'cancel';
+            marker.value = '1';
+            form.appendChild(marker);
+            form.action = requestUrl;
+            form.submit();
+            return;
+        }
         const button = target ? target.closest('.quizstartbuttondiv button[type="submit"]') : null;
         if (!button || button.closest('.quizsecuremoderequired') ||
-                document.querySelector('#mod_quiz_preflight_form')) {
+                (!preauthorized && document.querySelector('#mod_quiz_preflight_form'))) {
             return;
         }
         const form = button.closest('form');
