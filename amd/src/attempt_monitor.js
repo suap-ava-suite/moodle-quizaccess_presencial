@@ -50,8 +50,11 @@ export const init = (attemptId) => {
             methodname: 'quizaccess_presencial_read_attempt_status',
             args: {attemptid: attemptId},
         }], true, true, false, 10000)[0].then((result) => {
-            if (result && result.state && !['inprogress', 'overdue'].includes(result.state)) {
+            if (result && result.finishedbyincident) {
                 redirectClosed(result.redirecturl);
+                return result;
+            }
+            if (result && result.state && !['inprogress', 'overdue'].includes(result.state)) {
                 return result;
             }
             window.setTimeout(poll, POLL_INTERVAL_MS);

@@ -143,6 +143,7 @@ $string['incidentsempty'] = 'Nenhuma ocorrência foi registrada neste Questioná
 $string['incidentsfilteraction'] = 'Ação realizada';
 $string['incidentsfilterstudent'] = 'Estudante';
 $string['incidentspage'] = 'Ocorrências';
+$string['incidenttimeout'] = 'Não foi possível confirmar se a ocorrência foi registrada. Verifique o histórico de ocorrências antes de tentar novamente.';
 $string['ineligibleuser'] = 'Uma ou mais contas selecionadas não podem receber uma Delegação de aplicação.';
 $string['invitationaccept'] = 'Aceitar convite';
 $string['invitationacceptbutton'] = 'Aceitar convite';

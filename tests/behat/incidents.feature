@@ -197,3 +197,35 @@ Feature: Monitor attempts in three columns and record operational incidents
     When I press the escape key
     Then "[data-region='incident-modal']" "css_element" should not be visible
     And the focused element is ".presencial-column-inprogress [data-action='open-incident-modal']" "css_element"
+
+  @javascript
+  Scenario: Student reviewing a normally finished attempt is not redirected away
+    Given I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    And I press "Attempt quiz"
+    And applicator "applicator1" authorizes the request for "Quiz 1" for "student1"
+    And I wait for the release request poll "authorized"
+    And I press "Start attempt"
+    When I press "Finish attempt ..."
+    And I press "Submit all and finish"
+    And I click on "Submit all and finish" "button" in the "Submit all your answers and finish?" "dialogue"
+    And I wait "6" seconds
+    Then I should see "Finish review"
+    And I should not see "Your attempt on this quiz has been finished."
+
+  @javascript
+  Scenario: Revoking applicator access clears student data from the open panel on the next poll
+    Given I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    And I press "Attempt quiz"
+    And applicator "applicator1" authorizes the request for "Quiz 1" for "student1"
+    And I wait for the release request poll "authorized"
+    And I press "Start attempt"
+    And I log out
+    When I log in as "applicator1"
+    And I follow "My applications" in the user menu
+    And I follow "Open panel"
+    Then I should see "Alice Alpha" in the ".presencial-column-inprogress" "css_element"
+    When the application delegation of "applicator1" for "Quiz 1" is revoked
+    And I wait "6" seconds
+    Then I should see "You do not currently have access to this application." in the "[data-region='panel-connection']" "css_element"
+    And I should not see "Alice Alpha"
+    And ".presencial-panel-columns" "css_element" should not be visible

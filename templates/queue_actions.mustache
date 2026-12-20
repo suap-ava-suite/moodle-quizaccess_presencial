@@ -22,7 +22,6 @@
     Context variables required for this template:
     * actionurl - Decision endpoint URL.
     * cmid - Quiz course-module identifier.
-    * page - Current queue page.
     * requestid - Release request identifier.
     * sesskey - Moodle session key.
     * reason - Current or submitted rejection explanation.
@@ -33,7 +32,6 @@
     {
         "actionurl": "/mod/quiz/accessrule/presencial/application.php?cmid=1",
         "cmid": 1,
-        "page": 0,
         "requestid": 1,
         "sesskey": "example",
         "reason": "",
@@ -43,7 +41,6 @@
 }}
 <form method="post" action="{{actionurl}}" class="presencial-queue-actions">
     <input type="hidden" name="cmid" value="{{cmid}}">
-    <input type="hidden" name="page" value="{{page}}">
     <input type="hidden" name="requestid" value="{{requestid}}">
     <input type="hidden" name="sesskey" value="{{sesskey}}">
     {{^hideauthorize}}

@@ -379,7 +379,16 @@ final class incident_service_test extends \advanced_testcase {
         $this->setUser($student);
         $before = read_attempt_status::execute((int) $attempt->id);
         $this->assertSame(quiz_attempt::IN_PROGRESS, $before['state']);
+        $this->assertFalse($before['finishedbyincident']);
         $this->assertStringContainsString('attempt_finished.php?attemptid=' . $attempt->id, $before['redirecturl']);
+
+        // A normally finished attempt must not report finishedbyincident.
+        $normalattempt = $this->start_attempt($quiz, $otherstudent, $operator, $clock);
+        $this->setUser($otherstudent);
+        quiz_attempt::create((int) $normalattempt->id)->process_finish($clock->time(), false, $clock->time(), true);
+        $normalstatus = read_attempt_status::execute((int) $normalattempt->id);
+        $this->assertSame(quiz_attempt::FINISHED, $normalstatus['state']);
+        $this->assertFalse($normalstatus['finishedbyincident']);
 
         $this->setUser($operator);
         (new incident_service($clock))->record($quiz->cmid, (int) $attempt->id, 'Closed remotely.', true);
@@ -387,6 +396,7 @@ final class incident_service_test extends \advanced_testcase {
         $this->setUser($student);
         $after = read_attempt_status::execute((int) $attempt->id);
         $this->assertSame(quiz_attempt::FINISHED, $after['state']);
+        $this->assertTrue($after['finishedbyincident']);
 
         $this->setUser($otherstudent);
         $this->expectException(\dml_missing_record_exception::class);

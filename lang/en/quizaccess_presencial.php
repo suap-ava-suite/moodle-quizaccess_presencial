@@ -141,6 +141,7 @@ $string['incidentsempty'] = 'No incidents have been recorded for this quiz.';
 $string['incidentsfilteraction'] = 'Action';
 $string['incidentsfilterstudent'] = 'Student';
 $string['incidentspage'] = 'Incidents';
+$string['incidenttimeout'] = 'Unable to confirm whether the incident was recorded. Check the incident history before trying again.';
 $string['ineligibleuser'] = 'One or more selected accounts cannot receive an application delegation.';
 $string['invitationaccept'] = 'Accept invitation';
 $string['invitationacceptbutton'] = 'Accept invitation';

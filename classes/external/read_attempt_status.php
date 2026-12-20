@@ -20,6 +20,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_single_structure;
 use core_external\external_value;
+use quizaccess_presencial\local\incident_service;
 
 /**
  * AJAX endpoint returning the current state of a student's own quiz attempt.
@@ -64,11 +65,18 @@ class read_attempt_status extends external_api {
         $context = \context_module::instance($cm->id);
         self::validate_context($context);
 
+        $finishedbyincident = $DB->record_exists('quizaccess_presencial_incident', [
+            'quizid' => (int) $attempt->quiz,
+            'attemptid' => (int) $attempt->id,
+            'action' => incident_service::ACTION_FINISH,
+        ]);
+
         $redirecturl = new \moodle_url('/mod/quiz/accessrule/presencial/attempt_finished.php', [
             'attemptid' => (int) $attempt->id,
         ]);
         return [
             'state' => (string) $attempt->state,
+            'finishedbyincident' => $finishedbyincident,
             'redirecturl' => $redirecturl->out(false),
         ];
     }
@@ -81,7 +89,8 @@ class read_attempt_status extends external_api {
     public static function execute_returns(): external_single_structure {
         return new external_single_structure([
             'state' => new external_value(PARAM_ALPHANUMEXT, 'Current Moodle quiz attempt state'),
-            'redirecturl' => new external_value(PARAM_RAW, 'Quiz view URL to redirect when the attempt is no longer active'),
+            'finishedbyincident' => new external_value(PARAM_BOOL, 'Whether the attempt was finished by an incident'),
+            'redirecturl' => new external_value(PARAM_RAW, 'Redirect URL used when an incident finishes the attempt'),
         ]);
     }
 }

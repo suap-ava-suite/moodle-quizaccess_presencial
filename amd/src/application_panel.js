@@ -16,6 +16,37 @@
 import Ajax from 'core/ajax';
 
 const POLL_INTERVAL_MS = 5000;
+const RECORD_INCIDENT_TIMEOUT_MS = 15000;
+const ACCESS_ERROR_CODES = [
+    'applicationaccessdenied',
+    'ruleisdisabled',
+    'nopermissions',
+    'requireloginerror',
+    'servicerequireslogin',
+];
+
+/**
+ * Build a structural signature for in-progress attempts excluding live duration ticks.
+ *
+ * @param {Array<Object>} items In-progress attempt cards.
+ * @return {string} Serialized structural signature.
+ */
+const buildInprogressSignature = (items) => JSON.stringify(
+    (items || []).map((item) => ({
+        attemptid: item.attemptid,
+        attemptnumber: item.attemptnumber,
+        fullname: item.fullname,
+        pictureurl: item.pictureurl,
+        identity: item.identity,
+        state: item.state,
+        timestart: item.timestart,
+        timestartformatted: item.timestartformatted,
+        preauthorized: item.preauthorized,
+        finishedbyincident: item.finishedbyincident,
+        incidentcount: item.incidentcount,
+        incidents: item.incidents,
+    })),
+);
 
 /**
  * Format non-negative seconds as HH:MM:SS.
@@ -78,12 +109,11 @@ const el = (tag, className = '', text = '') => {
 };
 
 /**
- * Initialise the interactive three-column Application panel, polling, and incident modal.
+ * Initialise the interactive four-column Application panel, polling, and incident modal.
  *
  * @param {number} cmid Quiz course-module id.
- * @param {number} page Current requested-column page.
  */
-export const init = (cmid, page) => {
+export const init = (cmid) => {
     const root = document.querySelector('[data-region="application-panel"]');
     if (!root) {
         return;
@@ -96,6 +126,7 @@ export const init = (cmid, page) => {
     } catch (ignored) {
         initialState = {};
     }
+    root.removeAttribute('data-initial-state');
     try {
         strings = JSON.parse(root.dataset.strings || '{}');
     } catch (ignored) {
@@ -107,6 +138,8 @@ export const init = (cmid, page) => {
 
     const connectionRegion = root.querySelector('[data-region="panel-connection"]');
     const feedbackRegion = root.querySelector('[data-region="panel-feedback"]');
+    const toolbarRegion = root.querySelector('.presencial-panel-toolbar');
+    const columnsContainer = root.querySelector('[data-region="panel-columns"]');
     const searchInput = root.querySelector('[data-region="panel-search"]');
     const filterButtons = Array.from(root.querySelectorAll('[data-column-filter]'));
     const columns = {
@@ -151,6 +184,7 @@ export const init = (cmid, page) => {
     const requestFinishButton = root.querySelector('[data-action="request-finish-confirm"]');
     const confirmFinishButton = root.querySelector('[data-action="confirm-finish-incident"]');
     const cancelConfirmButton = root.querySelector('[data-action="cancel-finish-confirm"]');
+    const closeModalButtons = Array.from(root.querySelectorAll('[data-action="close-incident-modal"]'));
 
     let state = {
         now: Number(initialState.now || root.dataset.serverNow || Math.floor(Date.now() / 1000)),
@@ -163,14 +197,17 @@ export const init = (cmid, page) => {
     };
     let serverOffsetSeconds = state.now - Math.floor(Date.now() / 1000);
     let activeFilter = 'all';
-    let currentWarning = '';
+    let currentWarningKey = '';
     let lastRequestedSignature = JSON.stringify(state.requested);
     let lastAuthorizedSignature = JSON.stringify(state.authorized);
+    let lastInprogressSignature = buildInprogressSignature(state.inprogress);
     let lastCompletedSignature = JSON.stringify({rejected: state.rejected, completed: state.completed});
     let openAttemptId = null;
     let triggerElement = null;
     let submitting = false;
+    let accessRevoked = false;
     let pollTimer = null;
+    let durationTimer = null;
 
     const getAttemptCardData = (attemptId) => {
         const numericId = Number(attemptId);
@@ -185,16 +222,17 @@ export const init = (cmid, page) => {
         return null;
     };
 
-    const showConnectionWarning = (message = '') => {
-        if (!connectionRegion || message === currentWarning) {
+    const showConnectionWarning = (message = '', alertClass = 'alert-warning') => {
+        const warningKey = `${alertClass}:${message}`;
+        if (!connectionRegion || warningKey === currentWarningKey) {
             return;
         }
-        currentWarning = message;
+        currentWarningKey = warningKey;
         connectionRegion.textContent = message;
         connectionRegion.hidden = message === '';
         connectionRegion.className = message === ''
             ? 'presencial-panel-connection'
-            : 'presencial-panel-connection alert alert-warning';
+            : `presencial-panel-connection alert ${alertClass}`;
     };
 
     const showFeedback = (message, alertClass = 'alert-success') => {
@@ -316,7 +354,6 @@ export const init = (cmid, page) => {
             form.appendChild(input);
         };
         addHidden('cmid', cmid);
-        addHidden('page', page);
         addHidden('requestid', item.id);
         addHidden('sesskey', sesskey);
 
@@ -542,26 +579,98 @@ export const init = (cmid, page) => {
         });
     };
 
-    const restoreReasonFocus = (textareaId, selectionStart, selectionEnd) => {
-        if (!textareaId) {
+    const captureFocusSnapshot = (activeEl) => {
+        if (!activeEl || !root.contains(activeEl) || !activeEl.matches) {
+            return null;
+        }
+        const columnEl = activeEl.closest('[data-column]');
+        const columnKey = columnEl ? columnEl.dataset.column : '';
+        const requestCard = activeEl.closest('.presencial-request-card');
+        if (requestCard) {
+            const requestId = requestCard.dataset.requestId || '';
+            if (activeEl.matches('textarea[name="reason"]')) {
+                return {
+                    kind: 'request',
+                    requestId,
+                    columnKey,
+                    selector: 'textarea[name="reason"]',
+                    selectionStart: activeEl.selectionStart,
+                    selectionEnd: activeEl.selectionEnd,
+                };
+            }
+            if (activeEl.matches('summary')) {
+                return {
+                    kind: 'request',
+                    requestId,
+                    columnKey,
+                    selector: 'details.presencial-rejection > summary',
+                };
+            }
+            if (activeEl.matches('button[name="decision"]')) {
+                return {
+                    kind: 'request',
+                    requestId,
+                    columnKey,
+                    selector: `button[name="decision"][value="${activeEl.value || ''}"]`,
+                };
+            }
+        }
+        if (activeEl.matches('[data-action="open-incident-modal"]')) {
+            return {
+                kind: 'attempt',
+                attemptId: activeEl.dataset.attemptId || '',
+                columnKey,
+            };
+        }
+        return null;
+    };
+
+    const focusColumnHeading = (columnKey) => {
+        if (!columnKey || !columns[columnKey] || columns[columnKey].hidden) {
             return;
         }
-        const restored = document.getElementById(textareaId);
-        if (restored) {
-            restored.focus();
-            if (selectionStart !== null && selectionEnd !== null) {
-                restored.setSelectionRange(selectionStart, selectionEnd);
+        const heading = columns[columnKey].querySelector('h3');
+        if (heading) {
+            heading.focus();
+        }
+    };
+
+    const restoreFocusSnapshot = (snapshot, previousActiveEl) => {
+        if (!snapshot || accessRevoked || openAttemptId !== null) {
+            return;
+        }
+        if (previousActiveEl && document.contains(previousActiveEl)) {
+            return;
+        }
+        if (snapshot.kind === 'request' && snapshot.requestId) {
+            const card = root.querySelector(`.presencial-request-card[data-request-id="${snapshot.requestId}"]`);
+            const target = card ? card.querySelector(snapshot.selector) : null;
+            if (target && !card.hidden && !card.closest('[hidden]')) {
+                target.focus();
+                if (snapshot.selector === 'textarea[name="reason"]' &&
+                    snapshot.selectionStart !== null && snapshot.selectionEnd !== null) {
+                    target.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd);
+                }
+                return;
             }
+            focusColumnHeading(snapshot.columnKey);
+            return;
+        }
+        if (snapshot.kind === 'attempt' && snapshot.attemptId) {
+            const restoredBtn = root.querySelector(
+                `[data-action="open-incident-modal"][data-attempt-id="${snapshot.attemptId}"]`,
+            );
+            if (restoredBtn && !restoredBtn.closest('[hidden]')) {
+                restoredBtn.focus();
+                return;
+            }
+            focusColumnHeading(snapshot.columnKey);
         }
     };
 
     const renderPanel = () => {
         const activeEl = document.activeElement;
-        const isReasonInput = activeEl && activeEl.matches &&
-            activeEl.matches('.presencial-request-card textarea[name="reason"]');
-        const focusedRequestTextarea = isReasonInput ? activeEl.id : null;
-        const selectionStart = isReasonInput ? activeEl.selectionStart : null;
-        const selectionEnd = isReasonInput ? activeEl.selectionEnd : null;
+        const focusSnapshot = captureFocusSnapshot(activeEl);
         const drafts = captureRequestDrafts();
 
         const requestedSignature = JSON.stringify(state.requested);
@@ -572,7 +681,6 @@ export const init = (cmid, page) => {
                 fragment.appendChild(buildRequestedCard(item, drafts.get(String(item.id)), false));
             });
             lists.requested.replaceChildren(fragment);
-            restoreReasonFocus(focusedRequestTextarea, selectionStart, selectionEnd);
         }
 
         const authorizedSignature = JSON.stringify(state.authorized);
@@ -583,18 +691,16 @@ export const init = (cmid, page) => {
                 fragment.appendChild(buildRequestedCard(item, drafts.get(String(item.id)), true));
             });
             lists.authorized.replaceChildren(fragment);
-            restoreReasonFocus(focusedRequestTextarea, selectionStart, selectionEnd);
         }
 
-        const isAttemptBtn = activeEl && activeEl.matches &&
-            activeEl.matches('[data-action="open-incident-modal"]');
-        const focusedAttemptButton = isAttemptBtn ? activeEl.dataset.attemptId : null;
-
-        if (lists.inprogress) {
+        const inprogressSignature = buildInprogressSignature(state.inprogress);
+        if (lists.inprogress && inprogressSignature !== lastInprogressSignature) {
+            lastInprogressSignature = inprogressSignature;
             const fragment = document.createDocumentFragment();
             state.inprogress.forEach((item) => fragment.appendChild(buildAttemptCard(item, true)));
             lists.inprogress.replaceChildren(fragment);
         }
+
         const completedSignature = JSON.stringify({rejected: state.rejected, completed: state.completed});
         if (lists.completed && completedSignature !== lastCompletedSignature) {
             lastCompletedSignature = completedSignature;
@@ -604,7 +710,6 @@ export const init = (cmid, page) => {
             });
             state.completed.forEach((item) => fragment.appendChild(buildAttemptCard(item, false)));
             lists.completed.replaceChildren(fragment);
-            restoreReasonFocus(focusedRequestTextarea, selectionStart, selectionEnd);
         }
 
         updateColumnCounts();
@@ -615,13 +720,8 @@ export const init = (cmid, page) => {
             if (found) {
                 renderModalMetadata(found.card, found.column);
             }
-        } else if (focusedAttemptButton) {
-            const restoredBtn = root.querySelector(
-                `[data-action="open-incident-modal"][data-attempt-id="${focusedAttemptButton}"]`,
-            );
-            if (restoredBtn) {
-                restoredBtn.focus();
-            }
+        } else {
+            restoreFocusSnapshot(focusSnapshot, activeEl);
         }
     };
 
@@ -647,16 +747,37 @@ export const init = (cmid, page) => {
 
     const setModalBusy = (busy) => {
         submitting = busy;
-        [submitIncidentButton, requestFinishButton, confirmFinishButton, cancelConfirmButton].forEach((btn) => {
+        [
+            submitIncidentButton,
+            requestFinishButton,
+            confirmFinishButton,
+            cancelConfirmButton,
+            ...closeModalButtons,
+        ].forEach((btn) => {
             if (btn) {
                 btn.disabled = busy;
             }
         });
     };
 
+    const clearModalContents = () => {
+        if (modalStudent) {
+            modalStudent.replaceChildren();
+        }
+        if (modalMeta) {
+            modalMeta.replaceChildren();
+        }
+        if (modalHistory) {
+            modalHistory.replaceChildren();
+        }
+        if (descriptionInput) {
+            descriptionInput.value = '';
+        }
+    };
+
     const openModal = (attemptId, trigger) => {
         const found = getAttemptCardData(attemptId);
-        if (!found || !modalBackdrop || !modal) {
+        if (!found || !modalBackdrop || !modal || accessRevoked) {
             return;
         }
         openAttemptId = Number(attemptId);
@@ -675,8 +796,8 @@ export const init = (cmid, page) => {
         }
     };
 
-    const closeModal = () => {
-        if (!modalBackdrop || openAttemptId === null) {
+    const closeModal = (force = false) => {
+        if (!modalBackdrop || openAttemptId === null || (submitting && !force)) {
             return;
         }
         const closedAttemptId = openAttemptId;
@@ -686,6 +807,11 @@ export const init = (cmid, page) => {
         setConfirmMode(false);
         setModalBusy(false);
 
+        if (force) {
+            triggerElement = null;
+            return;
+        }
+
         const replacementBtn = root.querySelector(
             `[data-action="open-incident-modal"][data-attempt-id="${closedAttemptId}"]`,
         );
@@ -693,10 +819,44 @@ export const init = (cmid, page) => {
             replacementBtn.focus();
         } else if (triggerElement && document.contains(triggerElement)) {
             triggerElement.focus();
-        } else if (searchInput) {
+        } else if (searchInput && !searchInput.closest('[hidden]')) {
             searchInput.focus();
         }
         triggerElement = null;
+    };
+
+    const handleAccessLost = (error) => {
+        accessRevoked = true;
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+        window.clearInterval(durationTimer);
+        durationTimer = null;
+
+        closeModal(true);
+        clearModalContents();
+        root.removeAttribute('data-initial-state');
+
+        state = {
+            now: state.now,
+            requestedtotal: 0,
+            requested: [],
+            authorized: [],
+            rejected: [],
+            inprogress: [],
+            completed: [],
+        };
+        renderPanel();
+
+        if (toolbarRegion) {
+            toolbarRegion.hidden = true;
+        }
+        if (columnsContainer) {
+            columnsContainer.hidden = true;
+        }
+
+        const fallback = connectionRegion ? (connectionRegion.dataset.updateError || '') : '';
+        const notice = error && error.message ? error.message : fallback;
+        showConnectionWarning(notice, 'alert-danger');
     };
 
     const getFocusableModalElements = () => {
@@ -714,7 +874,7 @@ export const init = (cmid, page) => {
 
     const pollNow = () => Ajax.call([{
         methodname: 'quizaccess_presencial_get_panel_state',
-        args: {cmid, page},
+        args: {cmid},
     }], true, true, false, 10000)[0].then((result) => {
         showConnectionWarning('');
         state = {
@@ -727,22 +887,38 @@ export const init = (cmid, page) => {
             completed: Array.isArray(result.completed) ? result.completed : [],
         };
         serverOffsetSeconds = state.now - Math.floor(Date.now() / 1000);
+        if (!result.canoperate && openAttemptId !== null) {
+            closeModal(true);
+            clearModalContents();
+        }
         renderPanel();
         return result;
     }).catch((error) => {
+        const errorCode = error && error.errorcode ? String(error.errorcode) : '';
+        if (errorCode && ACCESS_ERROR_CODES.includes(errorCode)) {
+            handleAccessLost(error);
+            return null;
+        }
         const {message, updateError} = connectionRegion?.dataset ?? {};
-        showConnectionWarning(error?.errorcode ? updateError : message);
+        showConnectionWarning(errorCode ? updateError : message);
         return null;
     });
 
     const schedulePoll = () => {
+        if (accessRevoked) {
+            return;
+        }
         window.clearTimeout(pollTimer);
         pollTimer = window.setTimeout(() => {
             pollNow().then((result) => {
-                schedulePoll();
+                if (!accessRevoked) {
+                    schedulePoll();
+                }
                 return result;
             }).catch(() => {
-                schedulePoll();
+                if (!accessRevoked) {
+                    schedulePoll();
+                }
             });
         }, POLL_INTERVAL_MS);
     };
@@ -767,17 +943,27 @@ export const init = (cmid, page) => {
                 description,
                 finishattempt: Boolean(finishAttempt),
             },
-        }])[0].then((result) => {
+        }], true, true, false, RECORD_INCIDENT_TIMEOUT_MS)[0].then((result) => {
             const alertClass = result.alreadyfinished ? 'alert-warning' : 'alert-success';
             showFeedback(result.message || '', alertClass);
             return pollNow().then(() => {
+                setModalBusy(false);
                 closeModal();
                 return result;
             });
         }).catch((error) => {
+            const errorCode = error && error.errorcode ? String(error.errorcode) : '';
+            if (errorCode && ACCESS_ERROR_CODES.includes(errorCode)) {
+                handleAccessLost(error);
+                return;
+            }
             setModalBusy(false);
             setConfirmMode(false);
-            setModalError(error?.message || strings.incidentdescriptionrequired);
+            let errorMessage = strings.incidenttimeout || strings.incidentdescriptionrequired;
+            if (errorCode && error.message) {
+                errorMessage = error.message;
+            }
+            setModalError(errorMessage);
             descriptionInput.focus();
         });
     };
@@ -872,7 +1058,7 @@ export const init = (cmid, page) => {
         }
     });
 
-    window.setInterval(() => {
+    durationTimer = window.setInterval(() => {
         const estimatedNow = Math.floor(Date.now() / 1000) + serverOffsetSeconds;
         root.querySelectorAll('[data-region="attempt-duration"]').forEach((node) => {
             const start = Number(node.dataset.timestart || 0);

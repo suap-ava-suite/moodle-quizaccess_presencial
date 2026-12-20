@@ -17,11 +17,10 @@
 {{!
     @template quizaccess_presencial/application_panel
 
-    Three-column Application panel with cards, search, column filters, polling region, and incident modal.
+    Four-column Application panel with cards, search, column filters, polling region, and incident modal.
 
     Context variables required for this template:
     * cmid - Quiz course-module identifier.
-    * page - Current page for the requested column.
     * actionurl - Decision POST URL.
     * sesskey - Moodle session key.
     * now - Initial server Unix timestamp.
@@ -41,12 +40,10 @@
     * rejected - Array of rejected request card contexts rendered in the completed column.
     * inprogress - Array of in-progress attempt card contexts.
     * completed - Array of completed attempt card contexts.
-    * pagingbar - Optional rendered paging bar HTML for requested column.
 
     Example context (json):
     {
         "cmid": 1,
-        "page": 0,
         "actionurl": "/mod/quiz/accessrule/presencial/application.php?cmid=1",
         "sesskey": "example",
         "now": 1800000000,
@@ -65,14 +62,12 @@
         "authorized": [],
         "rejected": [],
         "inprogress": [],
-        "completed": [],
-        "pagingbar": ""
+        "completed": []
     }
 }}
 <div class="presencial-panel"
      data-region="application-panel"
      data-cmid="{{cmid}}"
-     data-page="{{page}}"
      data-actionurl="{{actionurl}}"
      data-sesskey="{{sesskey}}"
      data-server-now="{{now}}"
@@ -152,7 +147,7 @@
                  data-column="requested"
                  aria-labelledby="presencial-col-heading-requested">
             <header class="presencial-column-header">
-                <h3 id="presencial-col-heading-requested" class="h5 mb-0">
+                <h3 id="presencial-col-heading-requested" class="h5 mb-0" tabindex="-1">
                     {{#str}}columnrequested, quizaccess_presencial{{/str}}
                 </h3>
                 <span class="badge badge-secondary bg-secondary text-white" data-region="count-requested">{{requestedtotal}}</span>
@@ -188,16 +183,13 @@
             <p class="presencial-column-empty text-muted" data-region="empty-requested"{{#hasrequested}} hidden{{/hasrequested}}>
                 {{#str}}queueempty, quizaccess_presencial{{/str}}
             </p>
-            {{#pagingbar}}
-                <div class="presencial-queue-paging">{{{pagingbar}}}</div>
-            {{/pagingbar}}
         </section>
 
         <section class="presencial-column presencial-column-authorized presencial-queue"
                  data-column="authorized"
                  aria-labelledby="presencial-col-heading-authorized">
             <header class="presencial-column-header">
-                <h3 id="presencial-col-heading-authorized" class="h5 mb-0">
+                <h3 id="presencial-col-heading-authorized" class="h5 mb-0" tabindex="-1">
                     {{#str}}columnauthorized, quizaccess_presencial{{/str}}
                 </h3>
                 <span class="badge badge-secondary bg-secondary text-white" data-region="count-authorized">{{authorizedcount}}</span>
@@ -243,7 +235,7 @@
                  data-column="inprogress"
                  aria-labelledby="presencial-col-heading-inprogress">
             <header class="presencial-column-header">
-                <h3 id="presencial-col-heading-inprogress" class="h5 mb-0">
+                <h3 id="presencial-col-heading-inprogress" class="h5 mb-0" tabindex="-1">
                     {{#str}}columninprogress, quizaccess_presencial{{/str}}
                 </h3>
                 <span class="badge badge-secondary bg-secondary text-white" data-region="count-inprogress">{{inprogresscount}}</span>
@@ -309,7 +301,7 @@
                  data-column="completed"
                  aria-labelledby="presencial-col-heading-completed">
             <header class="presencial-column-header">
-                <h3 id="presencial-col-heading-completed" class="h5 mb-0">
+                <h3 id="presencial-col-heading-completed" class="h5 mb-0" tabindex="-1">
                     {{#str}}columncompleted, quizaccess_presencial{{/str}}
                 </h3>
                 <span class="badge badge-secondary bg-secondary text-white" data-region="count-completed">{{completedcount}}</span>

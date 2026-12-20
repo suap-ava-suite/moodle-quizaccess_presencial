@@ -114,7 +114,7 @@ final class application_panel_test extends \advanced_testcase {
         quiz_prepare_and_start_new_attempt($quizobj, 1, null, false, [], [], $teacher->id);
 
         $this->setUser($operator);
-        $state = get_panel_state::execute($quiz->cmid, 0);
+        $state = get_panel_state::execute($quiz->cmid);
 
         $this->assertTrue($state['canoperate']);
         $this->assertSame(1, $state['requestedtotal']);
@@ -233,6 +233,32 @@ final class application_panel_test extends \advanced_testcase {
                 $dbman->drop_field($table, $field);
             }
         }
+    }
+
+    /**
+     * All pending requests are returned without truncation in the panel Requested column.
+     */
+    public function test_requested_column_returns_all_pending_requests_without_pagination(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(time());
+        [$quiz, , $operator] = $this->create_quiz_fixture($clock);
+        $generator = self::getDataGenerator();
+        $reqservice = new release_request_service($clock);
+
+        $expectedids = [];
+        for ($i = 1; $i <= 25; $i++) {
+            $student = $generator->create_user(['firstname' => 'Queue', 'lastname' => sprintf('Student %02d', $i)]);
+            $generator->enrol_user($student->id, $quiz->course, 'student');
+            $this->setUser($student);
+            $clock->set_to($clock->time() + 1);
+            $expectedids[] = (int) $reqservice->ensure_pending($quiz->id, $student->id, 1)->id;
+        }
+
+        $this->setUser($operator);
+        $state = get_panel_state::execute($quiz->cmid);
+        $this->assertSame(25, $state['requestedtotal']);
+        $this->assertCount(25, $state['requested']);
+        $this->assertSame($expectedids, array_column($state['requested'], 'id'));
     }
 
     /**

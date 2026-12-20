@@ -19,7 +19,7 @@ namespace quizaccess_presencial\local;
 use mod_quiz\quiz_attempt;
 
 /**
- * Authorized three-column operational snapshot for the Application panel.
+ * Authorized four-column operational snapshot for the Application panel.
  *
  * Exposes only operational student identities, attempt lifecycle metadata,
  * pre-authorization badges, and recorded incidents.
@@ -33,15 +33,11 @@ final class application_panel {
      * Read the complete four-column panel state for one quiz.
      *
      * @param int $cmid Quiz course-module id.
-     * @param int $page Zero-based page for the requested column.
-     * @param int $pagesize Page size for the requested column (up to 100).
      * @return array Application metadata, timestamp, requested, authorized, in-progress, and completed entries.
      */
-    public static function get_state(int $cmid, int $page = 0, int $pagesize = 20): array {
+    public static function get_state(int $cmid): array {
         global $DB, $PAGE;
 
-        $page = max(0, $page);
-        $pagesize = max(1, min(100, $pagesize));
         $panel = applications::get_panel($cmid, 0, 1);
         $application = $panel['application'];
         $now = \core\di::get(\core\clock::class)->time();
@@ -74,9 +70,6 @@ final class application_panel {
                 $requestedrecords[] = $record;
             }
         }
-        $requestedtotal = count($requestedrecords);
-        $pagedrequested = array_slice($requestedrecords, $page * $pagesize, $pagesize);
-
         $attempts = $DB->get_records_select(
             'quiz_attempts',
             'quiz = :quizid AND preview = 0 AND state IN (:inprogress, :overdue, :finished, :abandoned)',
@@ -92,7 +85,7 @@ final class application_panel {
         );
 
         $userids = array_merge(
-            array_map('intval', array_column($pagedrequested, 'userid')),
+            array_map('intval', array_column($requestedrecords, 'userid')),
             array_map('intval', array_column($authorizedrecords, 'userid')),
             array_map('intval', array_column($rejectedrecords, 'userid')),
             array_map('intval', array_column($attempts, 'userid')),
@@ -118,7 +111,8 @@ final class application_panel {
             ];
         };
 
-        $requesteditems = array_values(array_filter(array_map($formatrequest, $pagedrequested)));
+        $requesteditems = array_values(array_filter(array_map($formatrequest, $requestedrecords)));
+        $requestedtotal = count($requesteditems);
         $authorizeditems = array_values(array_filter(array_map($formatrequest, $authorizedrecords)));
         $rejecteditems = array_values(array_filter(array_map($formatrequest, $rejectedrecords)));
 

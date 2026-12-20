@@ -15,7 +15,7 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Protected standalone three-column Application panel for one quiz.
+ * Protected standalone four-column Application panel for one quiz.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
@@ -30,7 +30,6 @@ require_once(__DIR__ . '/../../../../config.php');
 
 require_login(null, false);
 $cmid = required_param('cmid', PARAM_INT);
-$page = max(0, optional_param('page', 0, PARAM_INT));
 $url = new moodle_url('/mod/quiz/accessrule/presencial/application.php', ['cmid' => $cmid]);
 $listurl = new moodle_url('/mod/quiz/accessrule/presencial/applications.php');
 $PAGE->set_url($url);
@@ -40,7 +39,7 @@ $PAGE->set_cacheable(false);
 $PAGE->set_title(get_string('applicationpanel', 'quizaccess_presencial'));
 $PAGE->set_heading(get_string('applicationpanel', 'quizaccess_presencial'));
 
-$panel = application_panel::get_state($cmid, $page);
+$panel = application_panel::get_state($cmid);
 $application = $panel['application'];
 $error = null;
 $submittedid = 0;
@@ -63,13 +62,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } else {
             throw new invalid_parameter_exception('Unknown decision.');
         }
-        redirect(new moodle_url($url, ['page' => $page]));
+        redirect($url);
     } catch (moodle_exception $exception) {
         if (!in_array($exception->errorcode, ['rejectionreasonrequired', 'requestnotrevisable'], true)) {
             throw $exception;
         }
         $error = $exception->getMessage();
-        $panel = application_panel::get_state($cmid, $page);
+        $panel = application_panel::get_state($cmid);
         $application = $panel['application'];
     }
 }
@@ -104,6 +103,7 @@ if (!empty($application['canoperate'])) {
         'incidenthistoryempty' => get_string('incidenthistoryempty', 'quizaccess_presencial'),
         'incidentaction_record' => get_string('incidentaction_record', 'quizaccess_presencial'),
         'incidentaction_finish' => get_string('incidentaction_finish', 'quizaccess_presencial'),
+        'incidenttimeout' => get_string('incidenttimeout', 'quizaccess_presencial'),
     ];
     $initialpayload = [
         'now' => $panel['now'],
@@ -114,7 +114,7 @@ if (!empty($application['canoperate'])) {
         'inprogress' => $panel['inprogress'],
         'completed' => $panel['completed'],
     ];
-    $PAGE->requires->js_call_amd('quizaccess_presencial/application_panel', 'init', [$cmid, $page]);
+    $PAGE->requires->js_call_amd('quizaccess_presencial/application_panel', 'init', [$cmid]);
 }
 
 echo $OUTPUT->header();
@@ -151,7 +151,6 @@ if (!$application['canoperate']) {
     $formatrequestcard = static function (array $item, bool $hideauthorize) use (
         $url,
         $cmid,
-        $page,
         $submittedid,
         $submittedreason,
         $error,
@@ -164,7 +163,6 @@ if (!$application['canoperate']) {
             'requestid' => $item['id'],
             'actionurl' => $url->out(false),
             'cmid' => $cmid,
-            'page' => $page,
             'sesskey' => sesskey(),
             'reason' => $reason,
             'showreason' => $error !== null && $submittedid === $item['id'],
@@ -231,13 +229,8 @@ if (!$application['canoperate']) {
         $panel['completed'],
     );
 
-    $pagingbar = $panel['requested']['total'] > 20
-        ? $OUTPUT->paging_bar($panel['requested']['total'], $page, 20, $url)
-        : '';
-
     echo $OUTPUT->render_from_template('quizaccess_presencial/application_panel', [
         'cmid' => $cmid,
-        'page' => $page,
         'actionurl' => $url->out(false),
         'sesskey' => sesskey(),
         'now' => $panel['now'],
@@ -257,7 +250,6 @@ if (!$application['canoperate']) {
         'rejected' => $rejectedcards,
         'inprogress' => $inprogresscards,
         'completed' => $completedcards,
-        'pagingbar' => $pagingbar,
     ]);
 }
 

@@ -24,7 +24,7 @@ use core_external\external_value;
 use quizaccess_presencial\local\application_panel;
 
 /**
- * AJAX endpoint returning the current three-column Application panel state.
+ * AJAX endpoint returning the current four-column Application panel state.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
@@ -39,25 +39,22 @@ class get_panel_state extends external_api {
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'cmid' => new external_value(PARAM_INT, 'Quiz course-module id'),
-            'page' => new external_value(PARAM_INT, 'Zero-based page for the requested column', VALUE_DEFAULT, 0),
         ]);
     }
 
     /**
-     * Read the authorized three-column operational snapshot for polling.
+     * Read the authorized four-column operational snapshot for polling.
      *
      * @param int $cmid Quiz course-module id.
-     * @param int $page Zero-based queue page.
      * @return array Panel snapshot.
      */
-    public static function execute(int $cmid, int $page = 0): array {
+    public static function execute(int $cmid): array {
         $params = self::validate_parameters(self::execute_parameters(), [
             'cmid' => $cmid,
-            'page' => $page,
         ]);
         // Delegated applicators are not enrolled in the course; application_panel validates quiz authority.
         self::validate_context(\context_system::instance());
-        $state = application_panel::get_state($params['cmid'], max(0, $params['page']));
+        $state = application_panel::get_state($params['cmid']);
         return [
             'now' => $state['now'],
             'canoperate' => (bool) $state['application']['canoperate'],
@@ -134,7 +131,7 @@ class get_panel_state extends external_api {
         return new external_single_structure([
             'now' => new external_value(PARAM_INT, 'Server timestamp'),
             'canoperate' => new external_value(PARAM_BOOL, 'Whether operational actions are currently available'),
-            'requestedtotal' => new external_value(PARAM_INT, 'Total pending requests across pages'),
+            'requestedtotal' => new external_value(PARAM_INT, 'Total pending requests in the requested column'),
             'requested' => $requestcardstructure,
             'authorized' => $requestcardstructure,
             'rejected' => $requestcardstructure,
