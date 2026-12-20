@@ -40,7 +40,7 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then I should see "Student One" in the ".presencial-queue" "css_element"
     And the operational identity should not link to student profiles
     When I click on "Authorize" "button" in the ".presencial-request-card" "css_element"
@@ -64,7 +64,7 @@ Feature: Decide requests in the operational queue
     And I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then "Rejection reason" "field" should not be visible
     When I click on ".presencial-rejection > summary" "css_element" in the ".presencial-request-card" "css_element"
     Then "Rejection reason" "field" should be visible
@@ -133,7 +133,7 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then I should see "Rejected" in the ".presencial-request-card" "css_element"
     When I click on "Authorize" "button" in the ".presencial-request-card" "css_element"
     Then I should see "Authorized" in the ".presencial-request-card" "css_element"
@@ -151,7 +151,7 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then I should see "Student One" in the ".presencial-queue" "css_element"
     And the operational identity should not link to student profiles
     When I click on "Authorize" "button" in the ".presencial-request-card" "css_element"
@@ -166,7 +166,7 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then I should see "Student One" in the ".presencial-column-inprogress" "css_element"
     When I log out
     And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"

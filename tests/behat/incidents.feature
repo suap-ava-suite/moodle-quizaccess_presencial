@@ -61,7 +61,7 @@ Feature: Monitor attempts in three columns and record operational incidents
     And I log out
     When I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then I should see "Carla Gama" in the ".presencial-column-requested" "css_element"
     And I should see "Alice Alpha" in the ".presencial-column-inprogress" "css_element"
     And I should see "Attempt 1" in the ".presencial-column-inprogress" "css_element"
@@ -118,7 +118,7 @@ Feature: Monitor attempts in three columns and record operational incidents
     And I log out
     When I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     And I open the incident modal for "Alice Alpha" in the "inprogress" column
     And I set the field "Incident description" to "Unauthorized smartphone on desk."
     And I click on "[data-action='request-finish-confirm']" "css_element"
@@ -150,7 +150,7 @@ Feature: Monitor attempts in three columns and record operational incidents
     And I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     And I open the incident modal for "Alice Alpha" in the "inprogress" column
     And I set the field "Incident description" to "Caught consulting hidden sheet."
     And I click on "[data-action='request-finish-confirm']" "css_element"
@@ -191,7 +191,7 @@ Feature: Monitor attempts in three columns and record operational incidents
     And I log out
     When I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     And I open the incident modal for "Alice Alpha" in the "inprogress" column
     Then the focused element is "#presencial-incident-description" "css_element"
     When I press the escape key
