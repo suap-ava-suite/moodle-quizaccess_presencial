@@ -68,6 +68,14 @@ final class management_navigation_test extends \advanced_testcase {
             $this->assertSame(get_string('manageapplicators', 'quizaccess_presencial'), trim($links->item(0)->textContent));
             $this->assertSame('true', $links->item(0)->parentNode->getAttribute('data-forceintomoremenu'));
         }
+
+        $incidentsurl = new \moodle_url('/mod/quiz/accessrule/presencial/incidents.php', ['cmid' => $cm->id]);
+        $incidentlinks = $xpath->query('//nav//a[@href="' . $incidentsurl->out(false) . '"]');
+        $this->assertCount($expected ? 1 : 0, $incidentlinks);
+        if ($expected) {
+            $this->assertSame(get_string('incidentspage', 'quizaccess_presencial'), trim($incidentlinks->item(0)->textContent));
+            $this->assertSame('true', $incidentlinks->item(0)->parentNode->getAttribute('data-forceintomoremenu'));
+        }
     }
 
     /**

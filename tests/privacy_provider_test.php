@@ -16,10 +16,12 @@
 
 namespace quizaccess_presencial;
 
-use core_privacy\local\request\userlist;
-use quizaccess_presencial\local\delegation_manager;
 use core_privacy\local\request\approved_contextlist;
+use core_privacy\local\request\approved_userlist;
+use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use quizaccess_presencial\local\delegation_manager;
+use quizaccess_presencial\local\incident_service;
 use quizaccess_presencial\local\release_request_service;
 use quizaccess_presencial\privacy\provider;
 
@@ -207,5 +209,113 @@ final class privacy_provider_test extends \advanced_testcase {
         $secondrequest = (new release_request_service($clock))->ensure_pending($quiz->id, $secondstudent->id, 1);
         provider::delete_data_for_all_users_in_context($context);
         $this->assertFalse($DB->record_exists('quizaccess_presencial_req', ['id' => $secondrequest->id]));
+    }
+
+    /**
+     * Incident privacy covers student and responsible operator discovery, export, individual, batch, and context erasure.
+     */
+    public function test_incidents_privacy_discovery_export_and_erasure(): void {
+        global $CFG, $DB;
+
+        require_once($CFG->dirroot . '/mod/quiz/locallib.php');
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        $this->setAdminUser();
+        $generator = self::getDataGenerator();
+        $course = $generator->create_course();
+        $quizobj = $generator->get_plugin_generator('mod_quiz')->create_test_quiz(
+            [['First question', 1, 'truefalse']],
+            ['course' => $course->id],
+        );
+        $quiz = $quizobj->get_quiz();
+        $cm = get_coursemodule_from_instance('quiz', $quiz->id, $course->id);
+        $quiz->coursemodule = $cm->id;
+        $quiz->presencial_enabled = 1;
+        $quiz->timeopen = 1_799_999_000;
+        $quiz->timeclose = 1_800_010_000;
+        $quiz->instance = $quiz->id;
+        $quiz->quizpassword = $quiz->password;
+        \quiz_update_instance($quiz, null);
+
+        $student1 = $generator->create_user();
+        $student2 = $generator->create_user();
+        $operator = $generator->create_user();
+        $generator->enrol_user($student1->id, $course->id, 'student');
+        $generator->enrol_user($student2->id, $course->id, 'student');
+        delegation_manager::include_users($quiz->id, [$operator->id], get_admin()->id);
+
+        $reqservice = new release_request_service($clock);
+        $incservice = new incident_service($clock);
+        $attempts = [];
+        foreach ([$student1, $student2] as $student) {
+            $req = $reqservice->ensure_pending($quiz->id, $student->id, 1);
+            $this->setUser($operator);
+            $reqservice->authorize($req->id);
+            $this->setUser($student);
+            $attempts[$student->id] = $reqservice->start_authorized_attempt($req->id);
+        }
+
+        $this->setUser($operator);
+        $first = $incservice->record($cm->id, (int) $attempts[$student1->id]->id, 'Unauthorized notes found.', false);
+        $second = $incservice->record($cm->id, (int) $attempts[$student2->id]->id, 'Phone used during exam.', true);
+
+        $context = \context_module::instance($cm->id);
+        $this->assertEquals([$context->id], provider::get_contexts_for_userid($student1->id)->get_contextids());
+        $this->assertEquals([$context->id], provider::get_contexts_for_userid($operator->id)->get_contextids());
+
+        $userlist = new userlist($context, 'quizaccess_presencial');
+        provider::get_users_in_context($userlist);
+        $this->assertContains((int) $student1->id, $userlist->get_userids());
+        $this->assertContains((int) $student2->id, $userlist->get_userids());
+        $this->assertContains((int) $operator->id, $userlist->get_userids());
+
+        // Export for student1 and responsible operator.
+        writer::reset();
+        provider::export_user_data(new approved_contextlist($student1, 'quizaccess_presencial', [$context->id]));
+        $studentdata = writer::with_context($context)->get_data([
+            get_string('pluginname', 'quizaccess_presencial'),
+            get_string('privacy:exportpath:incident', 'quizaccess_presencial'),
+            1,
+        ]);
+        $this->assertSame('Unauthorized notes found.', $studentdata->description);
+        $this->assertSame(incident_service::ACTION_RECORD, $studentdata->action);
+
+        writer::reset();
+        provider::export_user_data(new approved_contextlist($operator, 'quizaccess_presencial', [$context->id]));
+        $opfirst = writer::with_context($context)->get_data([
+            get_string('pluginname', 'quizaccess_presencial'),
+            get_string('privacy:exportpath:incident', 'quizaccess_presencial'),
+            1,
+        ]);
+        $opsecond = writer::with_context($context)->get_data([
+            get_string('pluginname', 'quizaccess_presencial'),
+            get_string('privacy:exportpath:incident', 'quizaccess_presencial'),
+            2,
+        ]);
+        $this->assertSame('Unauthorized notes found.', $opfirst->description);
+        $this->assertSame('Phone used during exam.', $opsecond->description);
+
+        // Erasing the operator anonymizes createdby while keeping the student incident records.
+        provider::delete_data_for_user(new approved_contextlist($operator, 'quizaccess_presencial', [$context->id]));
+        $firstauthor = $DB->get_field('quizaccess_presencial_incident', 'createdby', ['id' => $first['incident']['id']]);
+        $secondauthor = $DB->get_field('quizaccess_presencial_incident', 'createdby', ['id' => $second['incident']['id']]);
+        $this->assertSame(0, (int) $firstauthor);
+        $this->assertSame(0, (int) $secondauthor);
+        $this->assertEmpty(provider::get_contexts_for_userid($operator->id)->get_contextids());
+
+        // Erasing student1 deletes only student1's incidents.
+        provider::delete_data_for_user(new approved_contextlist($student1, 'quizaccess_presencial', [$context->id]));
+        $this->assertFalse($DB->record_exists('quizaccess_presencial_incident', ['id' => $first['incident']['id']]));
+        $this->assertTrue($DB->record_exists('quizaccess_presencial_incident', ['id' => $second['incident']['id']]));
+
+        // Batch erasure removes student2's incident.
+        provider::delete_data_for_users(new approved_userlist($context, 'quizaccess_presencial', [$student2->id]));
+        $this->assertFalse($DB->record_exists('quizaccess_presencial_incident', ['id' => $second['incident']['id']]));
+
+        // Context erasure deletes all remaining incidents in the quiz context.
+        $this->setAdminUser();
+        $third = $incservice->record($cm->id, (int) $attempts[$student2->id]->id, 'Post-submission check.', false);
+        provider::delete_data_for_all_users_in_context($context);
+        $this->assertFalse($DB->record_exists('quizaccess_presencial_incident', ['id' => $third['incident']['id']]));
     }
 }

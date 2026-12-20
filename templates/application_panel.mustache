@@ -1,0 +1,392 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template quizaccess_presencial/application_panel
+
+    Three-column Application panel with cards, search, column filters, polling region, and incident modal.
+
+    Context variables required for this template:
+    * cmid - Quiz course-module identifier.
+    * page - Current page for the requested column.
+    * actionurl - Decision POST URL.
+    * sesskey - Moodle session key.
+    * now - Initial server Unix timestamp.
+    * initialstatejson - JSON-encoded initial panel snapshot.
+    * stringsjson - JSON-encoded localized UI strings.
+    * requestedtotal - Total requests in the operational queue.
+    * requestedcount - Count of rendered requested cards.
+    * inprogresscount - Count of in-progress attempts.
+    * completedcount - Count of completed attempts.
+    * hasrequested - Whether requested column has items.
+    * hasinprogress - Whether in-progress column has items.
+    * hascompleted - Whether completed column has items.
+    * requested - Array of requested card contexts.
+    * inprogress - Array of in-progress attempt card contexts.
+    * completed - Array of completed attempt card contexts.
+    * pagingbar - Optional rendered paging bar HTML for requested column.
+
+    Example context (json):
+    {
+        "cmid": 1,
+        "page": 0,
+        "actionurl": "/mod/quiz/accessrule/presencial/application.php?cmid=1",
+        "sesskey": "example",
+        "now": 1800000000,
+        "initialstatejson": "{}",
+        "stringsjson": "{}",
+        "requestedtotal": 0,
+        "requestedcount": 0,
+        "inprogresscount": 0,
+        "completedcount": 0,
+        "hasrequested": false,
+        "hasinprogress": false,
+        "hascompleted": false,
+        "requested": [],
+        "inprogress": [],
+        "completed": [],
+        "pagingbar": ""
+    }
+}}
+<div class="presencial-panel"
+     data-region="application-panel"
+     data-cmid="{{cmid}}"
+     data-page="{{page}}"
+     data-actionurl="{{actionurl}}"
+     data-sesskey="{{sesskey}}"
+     data-server-now="{{now}}"
+     data-initial-state="{{initialstatejson}}"
+     data-strings="{{stringsjson}}"
+     data-active-filter="all">
+
+    <div class="presencial-panel-connection"
+         data-region="panel-connection"
+         data-message="{{#str}}panelconnectionerror, quizaccess_presencial{{/str}}"
+         data-update-error="{{#str}}panelupdateerror, quizaccess_presencial{{/str}}"
+         role="status"
+         aria-live="polite"
+         hidden></div>
+
+    <div class="presencial-panel-feedback"
+         data-region="panel-feedback"
+         role="status"
+         aria-live="polite"
+         hidden></div>
+
+    <div class="presencial-panel-toolbar">
+        <div class="presencial-panel-search">
+            <label for="presencial-panel-search" class="sr-only visually-hidden">
+                {{#str}}panelsearch, quizaccess_presencial{{/str}}
+            </label>
+            <input type="search"
+                   id="presencial-panel-search"
+                   class="form-control"
+                   data-region="panel-search"
+                   placeholder="{{#str}}panelsearchplaceholder, quizaccess_presencial{{/str}}"
+                   autocomplete="off">
+        </div>
+        <div class="presencial-column-filters"
+             role="group"
+             aria-label="{{#str}}panelfiltercolumns, quizaccess_presencial{{/str}}"
+             data-region="column-filters">
+            <button type="button"
+                    class="btn btn-primary"
+                    data-column-filter="all"
+                    aria-pressed="true">
+                {{#str}}columnall, quizaccess_presencial{{/str}}
+            </button>
+            <button type="button"
+                    class="btn btn-outline-secondary"
+                    data-column-filter="requested"
+                    aria-pressed="false">
+                {{#str}}columnrequested, quizaccess_presencial{{/str}}
+                <span class="badge badge-light bg-light text-dark ml-1 ms-1" data-region="filter-count-requested">{{requestedtotal}}</span>
+            </button>
+            <button type="button"
+                    class="btn btn-outline-secondary"
+                    data-column-filter="inprogress"
+                    aria-pressed="false">
+                {{#str}}columninprogress, quizaccess_presencial{{/str}}
+                <span class="badge badge-light bg-light text-dark ml-1 ms-1" data-region="filter-count-inprogress">{{inprogresscount}}</span>
+            </button>
+            <button type="button"
+                    class="btn btn-outline-secondary"
+                    data-column-filter="completed"
+                    aria-pressed="false">
+                {{#str}}columncompleted, quizaccess_presencial{{/str}}
+                <span class="badge badge-light bg-light text-dark ml-1 ms-1" data-region="filter-count-completed">{{completedcount}}</span>
+            </button>
+        </div>
+    </div>
+
+    <div class="presencial-panel-columns" data-region="panel-columns">
+        <section class="presencial-column presencial-column-requested presencial-queue"
+                 data-column="requested"
+                 aria-labelledby="presencial-col-heading-requested">
+            <header class="presencial-column-header">
+                <h3 id="presencial-col-heading-requested" class="h5 mb-0">
+                    {{#str}}columnrequested, quizaccess_presencial{{/str}}
+                </h3>
+                <span class="badge badge-secondary bg-secondary text-white" data-region="count-requested">{{requestedtotal}}</span>
+            </header>
+            <div class="presencial-card-list" data-region="list-requested">
+                {{#requested}}
+                    <article class="presencial-card presencial-request-card"
+                             data-request-id="{{id}}"
+                             data-search-text="{{searchtext}}">
+                        <div class="presencial-card-student">
+                            <img src="{{pictureurl}}" alt="" width="40" height="40" class="userpicture">
+                            <div class="presencial-card-identity">
+                                <div class="presencial-student-name">{{fullname}}</div>
+                                {{#identity}}
+                                    <div class="presencial-identity-field">{{label}}: {{value}}</div>
+                                {{/identity}}
+                            </div>
+                        </div>
+                        <div class="presencial-card-badges">
+                            <span class="badge {{stateclass}}">{{statelabel}}</span>
+                        </div>
+                        <div class="presencial-card-meta">
+                            <span>{{#str}}queuerequested, quizaccess_presencial{{/str}}: {{timecreatedformatted}}</span>
+                        </div>
+                        <div class="presencial-card-actions">
+                            {{> quizaccess_presencial/queue_actions}}
+                        </div>
+                    </article>
+                {{/requested}}
+            </div>
+            <p class="presencial-column-empty text-muted" data-region="empty-requested"{{#hasrequested}} hidden{{/hasrequested}}>
+                {{#str}}queueempty, quizaccess_presencial{{/str}}
+            </p>
+            {{#pagingbar}}
+                <div class="presencial-queue-paging">{{{pagingbar}}}</div>
+            {{/pagingbar}}
+        </section>
+
+        <section class="presencial-column presencial-column-inprogress"
+                 data-column="inprogress"
+                 aria-labelledby="presencial-col-heading-inprogress">
+            <header class="presencial-column-header">
+                <h3 id="presencial-col-heading-inprogress" class="h5 mb-0">
+                    {{#str}}columninprogress, quizaccess_presencial{{/str}}
+                </h3>
+                <span class="badge badge-secondary bg-secondary text-white" data-region="count-inprogress">{{inprogresscount}}</span>
+            </header>
+            <div class="presencial-card-list" data-region="list-inprogress">
+                {{#inprogress}}
+                    <article class="presencial-card presencial-attempt-card"
+                             data-attempt-id="{{attemptid}}"
+                             data-column-type="inprogress"
+                             data-search-text="{{searchtext}}">
+                        <div class="presencial-card-student">
+                            <img src="{{pictureurl}}" alt="" width="40" height="40" class="userpicture">
+                            <div class="presencial-card-identity">
+                                <div class="presencial-student-name">{{fullname}}</div>
+                                {{#identity}}
+                                    <div class="presencial-identity-field">{{label}}: {{value}}</div>
+                                {{/identity}}
+                            </div>
+                        </div>
+                        <div class="presencial-card-badges">
+                            <span class="badge badge-info bg-info text-white">{{attemptnumberlabel}}</span>
+                            <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            {{#preauthorized}}
+                                <span class="badge badge-primary bg-primary text-white presencial-badge-preauthorized">
+                                    {{#str}}attemptpreauthorized, quizaccess_presencial{{/str}}
+                                </span>
+                            {{/preauthorized}}
+                            {{#hasincidents}}
+                                <span class="badge badge-warning bg-warning text-dark presencial-badge-incidents">
+                                    {{incidentcountlabel}}
+                                </span>
+                            {{/hasincidents}}
+                        </div>
+                        <dl class="presencial-card-meta">
+                            <div>
+                                <dt>{{#str}}attemptstarted, quizaccess_presencial{{/str}}</dt>
+                                <dd>{{timestartformatted}}</dd>
+                            </div>
+                            <div>
+                                <dt>{{#str}}attemptduration, quizaccess_presencial{{/str}}</dt>
+                                <dd data-region="attempt-duration" data-timestart="{{timestart}}">{{durationformatted}}</dd>
+                            </div>
+                        </dl>
+                        <div class="presencial-card-actions">
+                            <button type="button"
+                                    class="btn btn-outline-secondary btn-sm"
+                                    data-action="open-incident-modal"
+                                    data-attempt-id="{{attemptid}}">
+                                {{#str}}incidentrecord, quizaccess_presencial{{/str}}
+                            </button>
+                        </div>
+                    </article>
+                {{/inprogress}}
+            </div>
+            <p class="presencial-column-empty text-muted" data-region="empty-inprogress"{{#hasinprogress}} hidden{{/hasinprogress}}>
+                {{#str}}columninprogressempty, quizaccess_presencial{{/str}}
+            </p>
+        </section>
+
+        <section class="presencial-column presencial-column-completed"
+                 data-column="completed"
+                 aria-labelledby="presencial-col-heading-completed">
+            <header class="presencial-column-header">
+                <h3 id="presencial-col-heading-completed" class="h5 mb-0">
+                    {{#str}}columncompleted, quizaccess_presencial{{/str}}
+                </h3>
+                <span class="badge badge-secondary bg-secondary text-white" data-region="count-completed">{{completedcount}}</span>
+            </header>
+            <div class="presencial-card-list" data-region="list-completed">
+                {{#completed}}
+                    <article class="presencial-card presencial-attempt-card{{#finishedbyincident}} presencial-card-incident-finished{{/finishedbyincident}}"
+                             data-attempt-id="{{attemptid}}"
+                             data-column-type="completed"
+                             data-search-text="{{searchtext}}">
+                        <div class="presencial-card-student">
+                            <img src="{{pictureurl}}" alt="" width="40" height="40" class="userpicture">
+                            <div class="presencial-card-identity">
+                                <div class="presencial-student-name">{{fullname}}</div>
+                                {{#identity}}
+                                    <div class="presencial-identity-field">{{label}}: {{value}}</div>
+                                {{/identity}}
+                            </div>
+                        </div>
+                        <div class="presencial-card-badges">
+                            <span class="badge badge-info bg-info text-white">{{attemptnumberlabel}}</span>
+                            <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            {{#preauthorized}}
+                                <span class="badge badge-primary bg-primary text-white presencial-badge-preauthorized">
+                                    {{#str}}attemptpreauthorized, quizaccess_presencial{{/str}}
+                                </span>
+                            {{/preauthorized}}
+                            {{#hasincidents}}
+                                <span class="badge badge-warning bg-warning text-dark presencial-badge-incidents">
+                                    {{incidentcountlabel}}
+                                </span>
+                            {{/hasincidents}}
+                        </div>
+                        <dl class="presencial-card-meta">
+                            <div>
+                                <dt>{{#str}}attemptstarted, quizaccess_presencial{{/str}}</dt>
+                                <dd>{{timestartformatted}}</dd>
+                            </div>
+                            <div>
+                                <dt>{{#str}}attemptfinished, quizaccess_presencial{{/str}}</dt>
+                                <dd>{{timefinishformatted}}</dd>
+                            </div>
+                            <div>
+                                <dt>{{#str}}attemptduration, quizaccess_presencial{{/str}}</dt>
+                                <dd>{{durationformatted}}</dd>
+                            </div>
+                        </dl>
+                        <div class="presencial-card-actions">
+                            <button type="button"
+                                    class="btn btn-outline-secondary btn-sm"
+                                    data-action="open-incident-modal"
+                                    data-attempt-id="{{attemptid}}">
+                                {{#str}}incidentrecord, quizaccess_presencial{{/str}}
+                            </button>
+                        </div>
+                    </article>
+                {{/completed}}
+            </div>
+            <p class="presencial-column-empty text-muted" data-region="empty-completed"{{#hascompleted}} hidden{{/hascompleted}}>
+                {{#str}}columncompletedempty, quizaccess_presencial{{/str}}
+            </p>
+        </section>
+    </div>
+
+    <div class="presencial-modal-backdrop" data-region="incident-modal-backdrop" hidden>
+        <div class="presencial-modal"
+             role="dialog"
+             aria-modal="true"
+             aria-labelledby="presencial-incident-modal-title"
+             data-region="incident-modal"
+             tabindex="-1">
+            <div class="presencial-modal-header">
+                <h3 id="presencial-incident-modal-title" class="h5 mb-0">
+                    {{#str}}incidentmodaltitle, quizaccess_presencial{{/str}}
+                </h3>
+                <button type="button"
+                        class="btn btn-sm btn-outline-secondary presencial-modal-close"
+                        data-action="close-incident-modal"
+                        aria-label="{{#str}}closebuttontitle{{/str}}">
+                    &times;
+                </button>
+            </div>
+            <div class="presencial-modal-body">
+                <div class="presencial-modal-student" data-region="modal-student"></div>
+                <div class="presencial-modal-meta" data-region="modal-attempt-meta"></div>
+
+                <div class="presencial-modal-history-section">
+                    <h4 class="h6">{{#str}}incidenthistory, quizaccess_presencial{{/str}}</h4>
+                    <div class="presencial-modal-history" data-region="modal-history"></div>
+                </div>
+
+                <div class="alert alert-danger" role="alert" data-region="modal-error" hidden></div>
+
+                <div class="form-group mb-3">
+                    <label for="presencial-incident-description">
+                        {{#str}}incidentdescription, quizaccess_presencial{{/str}}
+                    </label>
+                    <textarea id="presencial-incident-description"
+                              class="form-control"
+                              rows="3"
+                              required
+                              data-region="incident-description"
+                              placeholder="{{#str}}incidentdescriptionplaceholder, quizaccess_presencial{{/str}}"></textarea>
+                </div>
+
+                <div class="presencial-modal-actions" data-region="modal-primary-actions">
+                    <button type="button"
+                            class="btn btn-primary"
+                            data-action="submit-incident">
+                        {{#str}}incidentrecord, quizaccess_presencial{{/str}}
+                    </button>
+                    <button type="button"
+                            class="btn btn-danger"
+                            data-action="request-finish-confirm"
+                            hidden>
+                        {{#str}}incidentrecordandfinish, quizaccess_presencial{{/str}}
+                    </button>
+                    <button type="button"
+                            class="btn btn-secondary"
+                            data-action="close-incident-modal">
+                        {{#str}}incidentcancel, quizaccess_presencial{{/str}}
+                    </button>
+                </div>
+
+                <div class="presencial-modal-confirm" data-region="modal-confirm-step" hidden>
+                    <div class="alert alert-danger mb-3" role="alert">
+                        {{#str}}incidentconfirmwarning, quizaccess_presencial{{/str}}
+                    </div>
+                    <div class="presencial-modal-actions">
+                        <button type="button"
+                                class="btn btn-danger"
+                                data-action="confirm-finish-incident">
+                            {{#str}}incidentconfirmfinish, quizaccess_presencial{{/str}}
+                        </button>
+                        <button type="button"
+                                class="btn btn-secondary"
+                                data-action="cancel-finish-confirm">
+                            {{#str}}incidentconfirmback, quizaccess_presencial{{/str}}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>

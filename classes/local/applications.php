@@ -41,7 +41,12 @@ final class applications {
         [$from, $delegated, $params] = self::query((int) $USER->id);
         $from .= " AND {$delegated}";
         $params['now'] = $now;
-        if ($DB->record_exists_sql("SELECT 1 {$from} AND (q.timeclose = 0 OR q.timeclose > :now)", $params)) {
+        if (
+            $DB->record_exists_sql(
+                "SELECT 1 {$from} AND ((q.timeclose = 0 OR q.timeclose > :now) OR " . self::has_inprogress_attempts_sql() . ')',
+                $params,
+            )
+        ) {
             return true;
         }
         $candidates = $DB->get_recordset_sql(
@@ -108,6 +113,18 @@ final class applications {
     }
 
     /**
+     * SQL expression matching real (non-preview) quiz attempts still in progress or overdue.
+     *
+     * @return string SQL expression referring to the outer quiz alias q.
+     */
+    private static function has_inprogress_attempts_sql(): string {
+        return "EXISTS (
+                    SELECT 1 FROM {quiz_attempts} a
+                     WHERE a.quiz = q.id AND a.preview = 0 AND a.state IN ('inprogress', 'overdue')
+                )";
+    }
+
+    /**
      * Resolve application authority without requiring academic access.
      *
      * @param \stdClass $application Quiz module and effective delegation from discovery.
@@ -141,7 +158,9 @@ final class applications {
         }
         $now = \core\di::get(\core\clock::class)->time();
         [$from, $delegated, $params] = self::query((int) $USER->id);
-        $from .= ' AND ((q.timeclose = 0 OR q.timeclose > :discoverytime) OR ' . self::has_active_requests_sql() . ')';
+        $inprogresssql = self::has_inprogress_attempts_sql();
+        $from .= ' AND ((q.timeclose = 0 OR q.timeclose > :discoverytime) OR ' .
+            self::has_active_requests_sql() . ' OR ' . $inprogresssql . ')';
         $params['discoverytime'] = $now;
         if ($cmid !== null) {
             $from .= ' AND cm.id = :cmid';
@@ -149,7 +168,9 @@ final class applications {
         }
         $contextcolumns = \context_helper::get_preload_record_columns_sql('ctx');
         $candidates = $DB->get_recordset_sql(
-            "SELECT q.id AS quizid, cm.id AS cmid, q.timeopen, q.timeclose, CASE WHEN {$delegated} THEN 1 ELSE 0 END AS delegated,
+            "SELECT q.id AS quizid, cm.id AS cmid, q.timeopen, q.timeclose,
+                    CASE WHEN {$delegated} THEN 1 ELSE 0 END AS delegated,
+                    CASE WHEN {$inprogresssql} THEN 1 ELSE 0 END AS hasinprogress,
                     {$contextcolumns} {$from}",
             $params,
         );
@@ -159,7 +180,7 @@ final class applications {
             foreach ($candidates as $candidate) {
                 \context_helper::preload_from_record($candidate);
                 if (self::can_access($candidate)) {
-                    if (quiz_availability::has_ended($candidate, $now)) {
+                    if (quiz_availability::has_ended($candidate, $now) && empty($candidate->hasinprogress)) {
                         $selection = operational_queue::select_requests((int) $candidate->quizid, $now, $queuepage, $queuesize);
                         if (!$selection['total']) {
                             continue;
@@ -179,7 +200,8 @@ final class applications {
         $records = $DB->get_records_sql(
             "SELECT q.id AS quizid, cm.id AS cmid, c.id AS courseid,
                     c.fullname AS coursename, q.name AS quizname, q.timeopen, q.timeclose,
-                    CASE WHEN {$delegated} THEN 1 ELSE 0 END AS delegated {$from} AND q.id {$insql}
+                    CASE WHEN {$delegated} THEN 1 ELSE 0 END AS delegated,
+                    CASE WHEN {$inprogresssql} THEN 1 ELSE 0 END AS hasinprogress {$from} AND q.id {$insql}
            ORDER BY q.timeopen ASC, q.id ASC",
             array_merge($params, $inparams),
             $page * $pagesize,
@@ -198,10 +220,14 @@ final class applications {
                 $queuepage,
                 $queuesize,
             );
-            $item['canoperate'] = (int) $record->timeopen <= $now || $selection['total'] > 0;
+            $hasinprogress = !empty($record->hasinprogress);
+            if (quiz_availability::has_ended($record, $now) && !$hasinprogress && !$selection['total']) {
+                continue;
+            }
+            $item['canoperate'] = (int) $record->timeopen <= $now || $selection['total'] > 0 || $hasinprogress;
             $item['pendingcount'] = $selection['pendingcount'];
             $item['state'] = $record->delegated ? ($item['canoperate'] ? 'current' : 'future') : 'teacher';
-            unset($item['delegated']);
+            unset($item['delegated'], $item['hasinprogress']);
             $items[] = $item;
         }
         return ['total' => count($quizids), 'items' => $items, 'queues' => $queues];

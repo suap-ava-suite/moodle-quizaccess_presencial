@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/quiz/accessrule/presencial/db" VERSION="20261204" COMMENT="XMLDB file for quizaccess_presencial"
+<XMLDB PATH="mod/quiz/accessrule/presencial/db" VERSION="20261220" COMMENT="XMLDB file for quizaccess_presencial"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../../../lib/xmldb/xmldb.xsd"
 >
@@ -87,6 +87,32 @@
         <INDEX NAME="stateexpiresat_ix" UNIQUE="false" FIELDS="state, expiresat"/>
         <INDEX NAME="quizstateexpiry_ix" UNIQUE="false" FIELDS="quizid, state, expiresat"/>
         <INDEX NAME="useridquiz" UNIQUE="false" FIELDS="userid, quizid"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="quizaccess_presencial_incident" COMMENT="Immutable operational incidents recorded against quiz attempts.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="attemptid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="attemptnumber" TYPE="int" LENGTH="6" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="description" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="action" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="record" SEQUENCE="false"/>
+        <FIELD NAME="noteid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="createdby" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="quizid" TYPE="foreign" FIELDS="quizid" REFTABLE="quiz" REFFIELDS="id"/>
+        <KEY NAME="attemptid" TYPE="foreign" FIELDS="attemptid" REFTABLE="quiz_attempts" REFFIELDS="id"/>
+        <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="quizattempt" UNIQUE="false" FIELDS="quizid, attemptid"/>
+        <INDEX NAME="quiztimecreated" UNIQUE="false" FIELDS="quizid, timecreated"/>
+        <INDEX NAME="useridquiz" UNIQUE="false" FIELDS="userid, quizid"/>
+        <INDEX NAME="createdbyquiz" UNIQUE="false" FIELDS="createdby, quizid"/>
       </INDEXES>
     </TABLE>
   </TABLES>

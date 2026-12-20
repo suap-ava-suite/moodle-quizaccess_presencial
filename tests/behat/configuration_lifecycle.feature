@@ -73,8 +73,8 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     And I follow "My applications" in the user menu
     And I follow "Open application"
     Then I should see "Student One" in the ".presencial-queue" "css_element"
-    When I click on "Authorize" "button" in the "Student One" "table_row"
-    Then I should see "Authorized" in the "Student One" "table_row"
+    When I click on "Authorize" "button" in the ".presencial-request-card" "css_element"
+    Then I should see "Authorized" in the ".presencial-request-card" "css_element"
     And academic access to "Quiz 1" should still require enrolment
 
   @javascript

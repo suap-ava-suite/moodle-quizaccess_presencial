@@ -236,6 +236,7 @@ class quizaccess_presencial extends access_rule_base {
     public static function delete_settings($quiz): void {
         global $DB;
         quiz_lock::execute($quiz->id, function () use ($quiz, $DB): void {
+            $DB->delete_records('quizaccess_presencial_incident', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_invite', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_delegation', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_req', ['quizid' => $quiz->id]);

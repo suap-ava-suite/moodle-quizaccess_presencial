@@ -91,6 +91,18 @@ class provider implements
             'expiresat' => 'privacy:metadata:request:expiresat',
             'timemodified' => 'privacy:metadata:request:timemodified',
         ], 'privacy:metadata:request');
+        $collection->add_database_table('quizaccess_presencial_incident', [
+            'quizid' => 'privacy:metadata:incident:quizid',
+            'attemptid' => 'privacy:metadata:incident:attemptid',
+            'userid' => 'privacy:metadata:incident:userid',
+            'attemptnumber' => 'privacy:metadata:incident:attemptnumber',
+            'description' => 'privacy:metadata:incident:description',
+            'action' => 'privacy:metadata:incident:action',
+            'noteid' => 'privacy:metadata:incident:noteid',
+            'createdby' => 'privacy:metadata:incident:createdby',
+            'timecreated' => 'privacy:metadata:incident:timecreated',
+        ], 'privacy:metadata:incident');
+        $collection->add_subsystem_link('core_notes', [], 'privacy:metadata:notes');
         $collection->add_subsystem_link('tool_log', [], 'privacy:metadata:log');
         return $collection;
     }
@@ -140,6 +152,21 @@ class provider implements
                 'userid' => $userid,
             ],
         );
+        $contextlist->add_from_sql(
+            "SELECT ctx.id
+               FROM {context} ctx
+               JOIN {course_modules} cm ON cm.id = ctx.instanceid
+               JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+               JOIN {quizaccess_presencial_incident} inc ON inc.quizid = cm.instance
+              WHERE ctx.contextlevel = :contextlevel
+                AND (inc.userid = :userid OR inc.createdby = :userid2)",
+            [
+                'contextlevel' => CONTEXT_MODULE,
+                'modname' => 'quiz',
+                'userid' => $userid,
+                'userid2' => $userid,
+            ],
+        );
         return $contextlist;
     }
 
@@ -172,6 +199,17 @@ class provider implements
         $userlist->add_from_sql(
             'userid',
             'SELECT userid FROM {quizaccess_presencial_req} WHERE quizid = :quizid',
+            ['quizid' => $quizid],
+        );
+        $userlist->add_from_sql(
+            'userid',
+            'SELECT userid FROM {quizaccess_presencial_incident} WHERE quizid = :quizid',
+            ['quizid' => $quizid],
+        );
+        $userlist->add_from_sql(
+            'createdby',
+            'SELECT createdby FROM {quizaccess_presencial_incident}
+              WHERE quizid = :quizid AND createdby > 0',
             ['quizid' => $quizid],
         );
     }
@@ -270,6 +308,38 @@ class provider implements
             } finally {
                 $requests->close();
             }
+            $incidents = $DB->get_recordset_select(
+                'quizaccess_presencial_incident',
+                'quizid = :quizid AND (userid = :userid OR createdby = :userid2)',
+                ['quizid' => $quizid, 'userid' => $userid, 'userid2' => $userid],
+                'timecreated ASC, id ASC',
+            );
+            $index = 0;
+            try {
+                foreach ($incidents as $incident) {
+                    $index++;
+                    writer::with_context($context)->export_data(
+                        [
+                            get_string('pluginname', 'quizaccess_presencial'),
+                            get_string('privacy:exportpath:incident', 'quizaccess_presencial'),
+                            $index,
+                        ],
+                        (object) [
+                            'quizid' => (int) $incident->quizid,
+                            'attemptid' => (int) $incident->attemptid,
+                            'userid' => (int) $incident->userid,
+                            'attemptnumber' => (int) $incident->attemptnumber,
+                            'description' => (string) $incident->description,
+                            'action' => (string) $incident->action,
+                            'noteid' => $incident->noteid !== null ? (int) $incident->noteid : null,
+                            'createdby' => (int) $incident->createdby,
+                            'timecreated' => transform::datetime($incident->timecreated),
+                        ],
+                    );
+                }
+            } finally {
+                $incidents->close();
+            }
         }
     }
 
@@ -286,6 +356,7 @@ class provider implements
             return;
         }
         quiz_lock::execute($quizid, function () use ($DB, $quizid, $context): void {
+            $DB->delete_records('quizaccess_presencial_incident', ['quizid' => $quizid]);
             $DB->delete_records('quizaccess_presencial_delegation', ['quizid' => $quizid]);
             $DB->delete_records('quizaccess_presencial_req', ['quizid' => $quizid]);
             invitation::erase_user_data($context->instanceid);
@@ -319,6 +390,14 @@ class provider implements
                     ['quizid' => $quizid, 'userid' => $userid],
                 );
                 $DB->delete_records('quizaccess_presencial_req', ['quizid' => $quizid, 'userid' => $userid]);
+                $DB->delete_records('quizaccess_presencial_incident', ['quizid' => $quizid, 'userid' => $userid]);
+                $DB->set_field_select(
+                    'quizaccess_presencial_incident',
+                    'createdby',
+                    0,
+                    'quizid = :quizid AND createdby = :userid',
+                    ['quizid' => $quizid, 'userid' => $userid],
+                );
                 invitation::erase_user_data($context->instanceid, [$userid]);
             });
         }
@@ -358,6 +437,18 @@ class provider implements
             $DB->delete_records_select(
                 'quizaccess_presencial_req',
                 "quizid = :quizid AND userid {$insql}",
+                $params,
+            );
+            $DB->delete_records_select(
+                'quizaccess_presencial_incident',
+                "quizid = :quizid AND userid {$insql}",
+                $params,
+            );
+            $DB->set_field_select(
+                'quizaccess_presencial_incident',
+                'createdby',
+                0,
+                "quizid = :quizid AND createdby {$insql}",
                 $params,
             );
             invitation::erase_user_data($context->instanceid, $userids);
