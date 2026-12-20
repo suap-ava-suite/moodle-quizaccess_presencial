@@ -90,6 +90,7 @@ if (!empty($application['canoperate'])) {
         'attemptstate_finished' => get_string('attemptstate_finished', 'quizaccess_presencial'),
         'attemptstate_abandoned' => get_string('attemptstate_abandoned', 'quizaccess_presencial'),
         'queuerequested' => get_string('queuerequested', 'quizaccess_presencial'),
+        'queueexpiresat' => get_string('queueexpiresat', 'quizaccess_presencial'),
         'queuestatepending' => get_string('queuestatepending', 'quizaccess_presencial'),
         'queuestateauthorized' => get_string('queuestateauthorized', 'quizaccess_presencial'),
         'queuestaterejected' => get_string('queuestaterejected', 'quizaccess_presencial'),
@@ -108,6 +109,8 @@ if (!empty($application['canoperate'])) {
         'now' => $panel['now'],
         'requestedtotal' => (int) $panel['requested']['total'],
         'requested' => $panel['requested']['items'],
+        'authorized' => $panel['authorized'],
+        'rejected' => $panel['rejected'],
         'inprogress' => $panel['inprogress'],
         'completed' => $panel['completed'],
     ];
@@ -145,15 +148,18 @@ if (!$application['canoperate']) {
         return core_text::strtolower(implode(' ', $parts));
     };
 
-    $requestedcards = [];
-    foreach ($panel['requested']['items'] as $item) {
-        $stateclass = match ($item['state']) {
-            'authorized' => 'badge-success bg-success text-white',
-            'rejected' => 'badge-danger bg-danger text-white',
-            default => 'badge-warning bg-warning text-dark',
-        };
+    $formatrequestcard = static function (array $item, bool $hideauthorize) use (
+        $url,
+        $cmid,
+        $page,
+        $submittedid,
+        $submittedreason,
+        $error,
+        $buildsearch
+    ): array {
+        $showstatebadge = $item['state'] === 'rejected';
         $reason = $submittedid === $item['id'] ? $submittedreason : $item['rejectionreason'];
-        $requestedcards[] = [
+        return [
             'id' => $item['id'],
             'requestid' => $item['id'],
             'actionurl' => $url->out(false),
@@ -162,34 +168,46 @@ if (!$application['canoperate']) {
             'sesskey' => sesskey(),
             'reason' => $reason,
             'showreason' => $error !== null && $submittedid === $item['id'],
+            'hideauthorize' => $hideauthorize,
             'fullname' => $item['fullname'],
             'pictureurl' => $item['pictureurl'],
             'identity' => $item['identity'],
-            'statelabel' => get_string('queuestate' . $item['state'], 'quizaccess_presencial'),
-            'stateclass' => $stateclass,
+            'showstatebadge' => $showstatebadge,
+            'statelabel' => $showstatebadge ? get_string('queuestate' . $item['state'], 'quizaccess_presencial') : '',
+            'stateclass' => $showstatebadge ? 'badge-danger bg-danger text-white' : '',
             'timecreatedformatted' => $item['timecreatedformatted'],
+            'expiresatformatted' => $item['expiresatformatted'] ?? '',
             'searchtext' => $buildsearch($item['fullname'], $item['identity']),
         ];
-    }
+    };
+
+    $requestedcards = array_map(
+        static fn(array $item): array => $formatrequestcard($item, false),
+        $panel['requested']['items'],
+    );
+    $authorizedcards = array_map(
+        static fn(array $item): array => $formatrequestcard($item, true),
+        $panel['authorized'],
+    );
+    $rejectedcards = array_map(
+        static fn(array $item): array => $formatrequestcard($item, false),
+        $panel['rejected'],
+    );
 
     $formatattempt = static function (array $card, bool $isinprogress) use ($buildsearch): array {
-        if (!$isinprogress && !empty($card['finishedbyincident'])) {
-            $statelabel = get_string('attemptfinishedbyincident', 'quizaccess_presencial');
-            $stateclass = 'badge-danger bg-danger text-white';
-        } else {
-            $statelabel = get_string('attemptstate_' . $card['state'], 'quizaccess_presencial');
-            $stateclass = match ($card['state']) {
-                'overdue' => 'badge-warning bg-warning text-dark',
-                'inprogress' => 'badge-success bg-success text-white',
-                default => 'badge-secondary bg-secondary text-white',
-            };
-        }
+        $showstatebadge = ($isinprogress && $card['state'] === 'overdue') ||
+            (!$isinprogress && $card['state'] === 'abandoned' && empty($card['finishedbyincident']));
+        $statelabel = $showstatebadge ? get_string('attemptstate_' . $card['state'], 'quizaccess_presencial') : '';
+        $stateclass = $card['state'] === 'overdue'
+            ? 'badge-warning bg-warning text-dark'
+            : 'badge-secondary bg-secondary text-white';
         return [
             'attemptid' => $card['attemptid'],
             'attemptnumberlabel' => get_string('attemptnumber', 'quizaccess_presencial', $card['attemptnumber']),
             'fullname' => $card['fullname'],
             'pictureurl' => $card['pictureurl'],
             'identity' => $card['identity'],
+            'showstatebadge' => $showstatebadge,
             'statelabel' => $statelabel,
             'stateclass' => $stateclass,
             'timestart' => $card['timestart'],
@@ -227,20 +245,20 @@ if (!$application['canoperate']) {
         'stringsjson' => json_encode($strings, JSON_THROW_ON_ERROR),
         'requestedtotal' => (int) $panel['requested']['total'],
         'requestedcount' => count($requestedcards),
+        'authorizedcount' => count($authorizedcards),
         'inprogresscount' => count($inprogresscards),
-        'completedcount' => count($completedcards),
+        'completedcount' => count($completedcards) + count($rejectedcards),
         'hasrequested' => !empty($requestedcards),
+        'hasauthorized' => !empty($authorizedcards),
         'hasinprogress' => !empty($inprogresscards),
-        'hascompleted' => !empty($completedcards),
+        'hascompleted' => !empty($completedcards) || !empty($rejectedcards),
         'requested' => $requestedcards,
+        'authorized' => $authorizedcards,
+        'rejected' => $rejectedcards,
         'inprogress' => $inprogresscards,
         'completed' => $completedcards,
         'pagingbar' => $pagingbar,
     ]);
 }
 
-echo html_writer::start_div('presencial-panel-navigation');
-echo html_writer::link(new moodle_url($url, ['page' => $page]), get_string('refresh'), ['class' => 'btn btn-secondary']);
-echo html_writer::link($listurl, get_string('myapplications', 'quizaccess_presencial'), ['class' => 'btn btn-secondary']);
-echo html_writer::end_div();
 echo $OUTPUT->footer();

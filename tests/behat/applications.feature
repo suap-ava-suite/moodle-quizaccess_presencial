@@ -87,7 +87,7 @@ Feature: Find and open standalone applications
     And I should see "There are no actionable requests."
 
   @javascript @presencial_keyboard
-  Scenario: An applicator opens and refreshes the panel using only the keyboard
+  Scenario: An applicator opens the panel and returns using only the keyboard
     Given I log in as "applicator1"
     When I reach "#user-menu-toggle" "css_element" using only the keyboard
     Then the focused element is "#user-menu-toggle" "css_element"
@@ -103,13 +103,8 @@ Feature: Find and open standalone applications
     When I press the enter key
     Then I should see "Application panel" in the "h1" "css_element"
     And I should see "Quiz 1"
-    When I reach "Refresh" "link" using only the keyboard
-    Then the focused element is "Refresh" "link"
-    When I press the enter key
-    Then I should see "Application panel" in the "h1" "css_element"
-    When I reach "Refresh" "link" using only the keyboard
-    And I press the tab key
-    Then the focused element is "My applications" "link" in the "#region-main" "css_element"
+    When I reach ".breadcrumb a[href*='applications.php']" "css_element" using only the keyboard
+    Then the focused element is ".breadcrumb a[href*='applications.php']" "css_element"
     When I press the enter key
     Then I should see "My applications" in the "h1" "css_element"
     And "//*[@id='region-main']//h2[contains(., 'My applications')]" "xpath_element" should not exist

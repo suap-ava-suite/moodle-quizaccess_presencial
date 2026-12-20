@@ -20,6 +20,7 @@ use mod_quiz\quiz_attempt;
 use mod_quiz\quiz_settings;
 use quizaccess_presencial\event\attempt_finished_by_incident;
 use quizaccess_presencial\event\incident_recorded;
+use quizaccess_presencial\external\read_attempt_status;
 use quizaccess_presencial\external\record_incident;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\incident_service;
@@ -35,6 +36,7 @@ require_once($CFG->dirroot . '/notes/lib.php');
 
 #[\PHPUnit\Framework\Attributes\CoversClass(incident_service::class)]
 #[\PHPUnit\Framework\Attributes\CoversClass(record_incident::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(read_attempt_status::class)]
 /**
  * Domain and integration tests for incident recording, attempt finishing, Moodle Notes, and Professor history.
  *
@@ -43,6 +45,7 @@ require_once($CFG->dirroot . '/notes/lib.php');
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \quizaccess_presencial\local\incident_service
  * @covers     \quizaccess_presencial\external\record_incident
+ * @covers     \quizaccess_presencial\external\read_attempt_status
  */
 final class incident_service_test extends \advanced_testcase {
     /**
@@ -360,6 +363,34 @@ final class incident_service_test extends \advanced_testcase {
         $this->setUser($operator);
         $this->expectException(\required_capability_exception::class);
         $service->list_for_quiz($quiz->cmid);
+    }
+
+    /**
+     * Student attempt status endpoint reflects remote incident finishing and blocks other students.
+     */
+    public function test_read_attempt_status_reflects_remote_finish_and_enforces_ownership(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(time());
+        [$quiz, $student, , $operator] = $this->create_fixture($clock);
+        $otherstudent = self::getDataGenerator()->create_user();
+        self::getDataGenerator()->enrol_user($otherstudent->id, $quiz->course, 'student');
+        $attempt = $this->start_attempt($quiz, $student, $operator, $clock);
+
+        $this->setUser($student);
+        $before = read_attempt_status::execute((int) $attempt->id);
+        $this->assertSame(quiz_attempt::IN_PROGRESS, $before['state']);
+        $this->assertStringContainsString('attempt_finished.php?attemptid=' . $attempt->id, $before['redirecturl']);
+
+        $this->setUser($operator);
+        (new incident_service($clock))->record($quiz->cmid, (int) $attempt->id, 'Closed remotely.', true);
+
+        $this->setUser($student);
+        $after = read_attempt_status::execute((int) $attempt->id);
+        $this->assertSame(quiz_attempt::FINISHED, $after['state']);
+
+        $this->setUser($otherstudent);
+        $this->expectException(\dml_missing_record_exception::class);
+        read_attempt_status::execute((int) $attempt->id);
     }
 
     /**

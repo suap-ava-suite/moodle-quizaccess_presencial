@@ -956,11 +956,11 @@ class behat_quizaccess_presencial extends behat_base {
         $decision = $reason === null ? 'authorize' : 'reject';
         $button = $form->filter('button[value="' . $decision . '"]');
         $client->submit($button->form($reason === null ? [] : ['reason' => $reason]));
-        $expected = get_string('queuestate' . ($reason === null ? 'authorized' : 'rejected'), 'quizaccess_presencial');
-        $card = $client->getCrawler()->filter('input[name="requestid"]')->reduce(
+        $columnselector = $reason === null ? '.presencial-column-authorized' : '.presencial-column-completed';
+        $card = $client->getCrawler()->filter($columnselector . ' input[name="requestid"]')->reduce(
             fn($node) => $node->attr('value') === $requestid,
         )->closest('.presencial-request-card');
-        if ($card->count() !== 1 || !str_contains($card->text(), $expected)) {
+        if ($card->count() !== 1) {
             throw new ExpectationException('The applicator session did not confirm the decision.', $student);
         }
     }

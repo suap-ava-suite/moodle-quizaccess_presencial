@@ -65,4 +65,12 @@ $functions = [
         'ajax' => true,
         'loginrequired' => true,
     ],
+    'quizaccess_presencial_read_attempt_status' => [
+        'classname' => '\\quizaccess_presencial\\external\\read_attempt_status',
+        'methodname' => 'execute',
+        'description' => 'Read the current state of the logged-in student\'s quiz attempt.',
+        'type' => 'read',
+        'ajax' => true,
+        'loginrequired' => true,
+    ],
 ];

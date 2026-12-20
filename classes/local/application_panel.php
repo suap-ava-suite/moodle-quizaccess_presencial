@@ -30,37 +30,53 @@ use mod_quiz\quiz_attempt;
  */
 final class application_panel {
     /**
-     * Read the complete three-column panel state for one quiz.
+     * Read the complete four-column panel state for one quiz.
      *
      * @param int $cmid Quiz course-module id.
      * @param int $page Zero-based page for the requested column.
      * @param int $pagesize Page size for the requested column (up to 100).
-     * @return array Application metadata, timestamp, requested queue, in-progress and completed attempts.
+     * @return array Application metadata, timestamp, requested, authorized, in-progress, and completed entries.
      */
     public static function get_state(int $cmid, int $page = 0, int $pagesize = 20): array {
         global $DB, $PAGE;
 
-        $panel = operational_queue::get_panel($cmid, $page, $pagesize);
+        $page = max(0, $page);
+        $pagesize = max(1, min(100, $pagesize));
+        $panel = applications::get_panel($cmid, 0, 1);
         $application = $panel['application'];
-        $queue = $panel['queue'];
         $now = \core\di::get(\core\clock::class)->time();
-
-        foreach ($queue['items'] as &$item) {
-            $item['timecreatedformatted'] = userdate((int) $item['timecreated']);
-        }
-        unset($item);
 
         if (empty($application['canoperate'])) {
             return [
                 'now' => $now,
                 'application' => $application,
-                'requested' => $queue,
+                'requested' => ['total' => 0, 'items' => []],
+                'authorized' => [],
+                'rejected' => [],
                 'inprogress' => [],
                 'completed' => [],
             ];
         }
 
         $quizid = (int) $application['quizid'];
+        $context = \context_module::instance($cmid);
+
+        $allrequests = operational_queue::select_requests($quizid, $now, null)['items'];
+        $requestedrecords = [];
+        $authorizedrecords = [];
+        $rejectedrecords = [];
+        foreach ($allrequests as $record) {
+            if ($record->state === release_request::STATE_AUTHORIZED) {
+                $authorizedrecords[] = $record;
+            } else if ($record->state === release_request::STATE_REJECTED) {
+                $rejectedrecords[] = $record;
+            } else {
+                $requestedrecords[] = $record;
+            }
+        }
+        $requestedtotal = count($requestedrecords);
+        $pagedrequested = array_slice($requestedrecords, $page * $pagesize, $pagesize);
+
         $attempts = $DB->get_records_select(
             'quiz_attempts',
             'quiz = :quizid AND preview = 0 AND state IN (:inprogress, :overdue, :finished, :abandoned)',
@@ -75,22 +91,49 @@ final class application_panel {
             'id, quiz, userid, attempt, state, timestart, timefinish, timemodified',
         );
 
+        $userids = array_merge(
+            array_map('intval', array_column($pagedrequested, 'userid')),
+            array_map('intval', array_column($authorizedrecords, 'userid')),
+            array_map('intval', array_column($rejectedrecords, 'userid')),
+            array_map('intval', array_column($attempts, 'userid')),
+        );
+        $identities = self::load_operational_identities($userids, $context, $PAGE);
+
+        $formatrequest = static function (\stdClass $record) use ($identities): ?array {
+            $identity = $identities[(int) $record->userid] ?? null;
+            if (!$identity) {
+                return null;
+            }
+            return [
+                'id' => (int) $record->id,
+                'fullname' => $identity['fullname'],
+                'pictureurl' => $identity['pictureurl'],
+                'identity' => $identity['identity'],
+                'state' => (string) $record->state,
+                'rejectionreason' => (string) ($record->rejectionreason ?? ''),
+                'timecreated' => (int) $record->timecreated,
+                'timecreatedformatted' => userdate((int) $record->timecreated),
+                'expiresat' => (int) $record->expiresat,
+                'expiresatformatted' => (int) $record->expiresat > 0 ? userdate((int) $record->expiresat) : '',
+            ];
+        };
+
+        $requesteditems = array_values(array_filter(array_map($formatrequest, $pagedrequested)));
+        $authorizeditems = array_values(array_filter(array_map($formatrequest, $authorizedrecords)));
+        $rejecteditems = array_values(array_filter(array_map($formatrequest, $rejectedrecords)));
+
         if (!$attempts) {
             return [
                 'now' => $now,
                 'application' => $application,
-                'requested' => $queue,
+                'requested' => ['total' => $requestedtotal, 'items' => $requesteditems],
+                'authorized' => $authorizeditems,
+                'rejected' => $rejecteditems,
                 'inprogress' => [],
                 'completed' => [],
             ];
         }
 
-        $context = \context_module::instance($cmid);
-        $identities = self::load_operational_identities(
-            array_map('intval', array_column($attempts, 'userid')),
-            $context,
-            $PAGE,
-        );
         $preauthorized = self::load_preauthorized_attempts($quizid);
         $incidentsbyattempt = (new incident_service())->list_for_attempts(
             $quizid,
@@ -156,7 +199,9 @@ final class application_panel {
         return [
             'now' => $now,
             'application' => $application,
-            'requested' => $queue,
+            'requested' => ['total' => $requestedtotal, 'items' => $requesteditems],
+            'authorized' => $authorizeditems,
+            'rejected' => $rejecteditems,
             'inprogress' => $inprogress,
             'completed' => $completed,
         ];
@@ -203,8 +248,12 @@ final class application_panel {
             $identity = [];
             foreach ($identityfields as $field) {
                 if (isset($user->$field) && $user->$field !== '') {
+                    $labelkey = 'identityfield_' . $field;
+                    $label = get_string_manager()->string_exists($labelkey, 'quizaccess_presencial')
+                        ? get_string($labelkey, 'quizaccess_presencial')
+                        : \core_user\fields::get_display_name($field);
                     $identity[] = [
-                        'label' => \core_user\fields::get_display_name($field),
+                        'label' => $label,
                         'value' => (string) $user->$field,
                     ];
                 }

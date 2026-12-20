@@ -27,14 +27,18 @@
     * now - Initial server Unix timestamp.
     * initialstatejson - JSON-encoded initial panel snapshot.
     * stringsjson - JSON-encoded localized UI strings.
-    * requestedtotal - Total requests in the operational queue.
+    * requestedtotal - Total requests in the requested column.
     * requestedcount - Count of rendered requested cards.
+    * authorizedcount - Count of authorized requests waiting to start.
     * inprogresscount - Count of in-progress attempts.
     * completedcount - Count of completed attempts.
     * hasrequested - Whether requested column has items.
+    * hasauthorized - Whether authorized column has items.
     * hasinprogress - Whether in-progress column has items.
     * hascompleted - Whether completed column has items.
     * requested - Array of requested card contexts.
+    * authorized - Array of authorized card contexts.
+    * rejected - Array of rejected request card contexts rendered in the completed column.
     * inprogress - Array of in-progress attempt card contexts.
     * completed - Array of completed attempt card contexts.
     * pagingbar - Optional rendered paging bar HTML for requested column.
@@ -50,12 +54,16 @@
         "stringsjson": "{}",
         "requestedtotal": 0,
         "requestedcount": 0,
+        "authorizedcount": 0,
         "inprogresscount": 0,
         "completedcount": 0,
         "hasrequested": false,
+        "hasauthorized": false,
         "hasinprogress": false,
         "hascompleted": false,
         "requested": [],
+        "authorized": [],
+        "rejected": [],
         "inprogress": [],
         "completed": [],
         "pagingbar": ""
@@ -117,6 +125,13 @@
             </button>
             <button type="button"
                     class="btn btn-outline-secondary"
+                    data-column-filter="authorized"
+                    aria-pressed="false">
+                {{#str}}columnauthorized, quizaccess_presencial{{/str}}
+                <span class="badge badge-light bg-light text-dark ml-1 ms-1" data-region="filter-count-authorized">{{authorizedcount}}</span>
+            </button>
+            <button type="button"
+                    class="btn btn-outline-secondary"
                     data-column-filter="inprogress"
                     aria-pressed="false">
                 {{#str}}columninprogress, quizaccess_presencial{{/str}}
@@ -156,9 +171,11 @@
                                 {{/identity}}
                             </div>
                         </div>
-                        <div class="presencial-card-badges">
-                            <span class="badge {{stateclass}}">{{statelabel}}</span>
-                        </div>
+                        {{#showstatebadge}}
+                            <div class="presencial-card-badges">
+                                <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            </div>
+                        {{/showstatebadge}}
                         <div class="presencial-card-meta">
                             <span>{{#str}}queuerequested, quizaccess_presencial{{/str}}: {{timecreatedformatted}}</span>
                         </div>
@@ -176,6 +193,52 @@
             {{/pagingbar}}
         </section>
 
+        <section class="presencial-column presencial-column-authorized presencial-queue"
+                 data-column="authorized"
+                 aria-labelledby="presencial-col-heading-authorized">
+            <header class="presencial-column-header">
+                <h3 id="presencial-col-heading-authorized" class="h5 mb-0">
+                    {{#str}}columnauthorized, quizaccess_presencial{{/str}}
+                </h3>
+                <span class="badge badge-secondary bg-secondary text-white" data-region="count-authorized">{{authorizedcount}}</span>
+            </header>
+            <div class="presencial-card-list" data-region="list-authorized">
+                {{#authorized}}
+                    <article class="presencial-card presencial-request-card"
+                             data-request-id="{{id}}"
+                             data-search-text="{{searchtext}}">
+                        <div class="presencial-card-student">
+                            <img src="{{pictureurl}}" alt="" width="40" height="40" class="userpicture">
+                            <div class="presencial-card-identity">
+                                <div class="presencial-student-name">{{fullname}}</div>
+                                {{#identity}}
+                                    <div class="presencial-identity-field">{{label}}: {{value}}</div>
+                                {{/identity}}
+                            </div>
+                        </div>
+                        <dl class="presencial-card-meta">
+                            <div>
+                                <dt>{{#str}}queuerequested, quizaccess_presencial{{/str}}</dt>
+                                <dd>{{timecreatedformatted}}</dd>
+                            </div>
+                            {{#expiresatformatted}}
+                                <div>
+                                    <dt>{{#str}}queueexpiresat, quizaccess_presencial{{/str}}</dt>
+                                    <dd>{{expiresatformatted}}</dd>
+                                </div>
+                            {{/expiresatformatted}}
+                        </dl>
+                        <div class="presencial-card-actions">
+                            {{> quizaccess_presencial/queue_actions}}
+                        </div>
+                    </article>
+                {{/authorized}}
+            </div>
+            <p class="presencial-column-empty text-muted" data-region="empty-authorized"{{#hasauthorized}} hidden{{/hasauthorized}}>
+                {{#str}}columnauthorizedempty, quizaccess_presencial{{/str}}
+            </p>
+        </section>
+
         <section class="presencial-column presencial-column-inprogress"
                  data-column="inprogress"
                  aria-labelledby="presencial-col-heading-inprogress">
@@ -187,7 +250,7 @@
             </header>
             <div class="presencial-card-list" data-region="list-inprogress">
                 {{#inprogress}}
-                    <article class="presencial-card presencial-attempt-card"
+                    <article class="presencial-card presencial-attempt-card{{#hasincidents}} presencial-card-has-incidents{{/hasincidents}}"
                              data-attempt-id="{{attemptid}}"
                              data-column-type="inprogress"
                              data-search-text="{{searchtext}}">
@@ -202,7 +265,9 @@
                         </div>
                         <div class="presencial-card-badges">
                             <span class="badge badge-info bg-info text-white">{{attemptnumberlabel}}</span>
-                            <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            {{#showstatebadge}}
+                                <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            {{/showstatebadge}}
                             {{#preauthorized}}
                                 <span class="badge badge-primary bg-primary text-white presencial-badge-preauthorized">
                                     {{#str}}attemptpreauthorized, quizaccess_presencial{{/str}}
@@ -250,8 +315,35 @@
                 <span class="badge badge-secondary bg-secondary text-white" data-region="count-completed">{{completedcount}}</span>
             </header>
             <div class="presencial-card-list" data-region="list-completed">
+                {{#rejected}}
+                    <article class="presencial-card presencial-request-card presencial-card-rejected"
+                             data-request-id="{{id}}"
+                             data-search-text="{{searchtext}}">
+                        <div class="presencial-card-student">
+                            <img src="{{pictureurl}}" alt="" width="40" height="40" class="userpicture">
+                            <div class="presencial-card-identity">
+                                <div class="presencial-student-name">{{fullname}}</div>
+                                {{#identity}}
+                                    <div class="presencial-identity-field">{{label}}: {{value}}</div>
+                                {{/identity}}
+                            </div>
+                        </div>
+                        <div class="presencial-card-badges">
+                            <span class="badge badge-danger bg-danger text-white">{{statelabel}}</span>
+                        </div>
+                        <div class="presencial-card-meta">
+                            <span>{{#str}}queuerequested, quizaccess_presencial{{/str}}: {{timecreatedformatted}}</span>
+                        </div>
+                        {{#reason}}
+                            <div class="presencial-rejection-reason small text-muted">{{reason}}</div>
+                        {{/reason}}
+                        <div class="presencial-card-actions">
+                            {{> quizaccess_presencial/queue_actions}}
+                        </div>
+                    </article>
+                {{/rejected}}
                 {{#completed}}
-                    <article class="presencial-card presencial-attempt-card{{#finishedbyincident}} presencial-card-incident-finished{{/finishedbyincident}}"
+                    <article class="presencial-card presencial-attempt-card{{#finishedbyincident}} presencial-card-incident-finished{{/finishedbyincident}}{{^finishedbyincident}}{{#hasincidents}} presencial-card-has-incidents{{/hasincidents}}{{/finishedbyincident}}"
                              data-attempt-id="{{attemptid}}"
                              data-column-type="completed"
                              data-search-text="{{searchtext}}">
@@ -266,7 +358,9 @@
                         </div>
                         <div class="presencial-card-badges">
                             <span class="badge badge-info bg-info text-white">{{attemptnumberlabel}}</span>
-                            <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            {{#showstatebadge}}
+                                <span class="badge {{stateclass}}">{{statelabel}}</span>
+                            {{/showstatebadge}}
                             {{#preauthorized}}
                                 <span class="badge badge-primary bg-primary text-white presencial-badge-preauthorized">
                                     {{#str}}attemptpreauthorized, quizaccess_presencial{{/str}}

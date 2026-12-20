@@ -63,6 +63,8 @@ class get_panel_state extends external_api {
             'canoperate' => (bool) $state['application']['canoperate'],
             'requestedtotal' => (int) $state['requested']['total'],
             'requested' => $state['requested']['items'],
+            'authorized' => $state['authorized'],
+            'rejected' => $state['rejected'],
             'inprogress' => $state['inprogress'],
             'completed' => $state['completed'],
         ];
@@ -114,23 +116,28 @@ class get_panel_state extends external_api {
             ]),
         );
 
+        $requestcardstructure = new external_multiple_structure(
+            new external_single_structure([
+                'id' => new external_value(PARAM_INT, 'Release request id'),
+                'fullname' => new external_value(PARAM_TEXT, 'Student full name'),
+                'pictureurl' => new external_value(PARAM_RAW, 'Student profile picture URL'),
+                'identity' => $identitystructure,
+                'state' => new external_value(PARAM_ALPHANUMEXT, 'Current request state'),
+                'rejectionreason' => new external_value(PARAM_RAW, 'Current rejection reason'),
+                'timecreated' => new external_value(PARAM_INT, 'Request creation timestamp'),
+                'timecreatedformatted' => new external_value(PARAM_TEXT, 'Formatted creation timestamp'),
+                'expiresat' => new external_value(PARAM_INT, 'Request expiry timestamp'),
+                'expiresatformatted' => new external_value(PARAM_TEXT, 'Formatted expiry timestamp'),
+            ]),
+        );
+
         return new external_single_structure([
             'now' => new external_value(PARAM_INT, 'Server timestamp'),
             'canoperate' => new external_value(PARAM_BOOL, 'Whether operational actions are currently available'),
-            'requestedtotal' => new external_value(PARAM_INT, 'Total actionable requests across pages'),
-            'requested' => new external_multiple_structure(
-                new external_single_structure([
-                    'id' => new external_value(PARAM_INT, 'Release request id'),
-                    'fullname' => new external_value(PARAM_TEXT, 'Student full name'),
-                    'pictureurl' => new external_value(PARAM_RAW, 'Student profile picture URL'),
-                    'identity' => $identitystructure,
-                    'state' => new external_value(PARAM_ALPHANUMEXT, 'Current request state'),
-                    'rejectionreason' => new external_value(PARAM_RAW, 'Current rejection reason'),
-                    'timecreated' => new external_value(PARAM_INT, 'Request creation timestamp'),
-                    'timecreatedformatted' => new external_value(PARAM_TEXT, 'Formatted creation timestamp'),
-                    'expiresat' => new external_value(PARAM_INT, 'Request expiry timestamp'),
-                ]),
-            ),
+            'requestedtotal' => new external_value(PARAM_INT, 'Total pending requests across pages'),
+            'requested' => $requestcardstructure,
+            'authorized' => $requestcardstructure,
+            'rejected' => $requestcardstructure,
             'inprogress' => $attemptcardstructure,
             'completed' => $attemptcardstructure,
         ]);

@@ -59,9 +59,11 @@ final class application_panel_test extends \advanced_testcase {
 
         $generator = self::getDataGenerator();
         $studentreq = $generator->create_user(['firstname' => 'Req', 'lastname' => 'Student']);
+        $studentauth = $generator->create_user(['firstname' => 'Auth', 'lastname' => 'Student']);
+        $studentrej = $generator->create_user(['firstname' => 'Rej', 'lastname' => 'Student']);
         $studentinprog = $generator->create_user(['firstname' => 'Prog', 'lastname' => 'Student']);
         $studentdone = $generator->create_user(['firstname' => 'Done', 'lastname' => 'Student']);
-        foreach ([$studentreq, $studentinprog, $studentdone] as $student) {
+        foreach ([$studentreq, $studentauth, $studentrej, $studentinprog, $studentdone] as $student) {
             $generator->enrol_user($student->id, $quiz->course, 'student');
         }
         user_update_user((object) ['id' => $studentinprog->id, 'idnumber' => 'MAT-2026', 'phone1' => '999999']);
@@ -77,6 +79,18 @@ final class application_panel_test extends \advanced_testcase {
         // Student 1: pending request in Requested column.
         $this->setUser($studentreq);
         $pending = $reqservice->ensure_pending($quiz->id, $studentreq->id, 1);
+
+        // Student 1b: authorized request (not yet started) in Authorized column.
+        $this->setUser($studentauth);
+        $authorized = $reqservice->ensure_pending($quiz->id, $studentauth->id, 1);
+        $this->setUser($operator);
+        $reqservice->authorize($authorized->id);
+
+        // Student 1c: rejected request moved to Completed column.
+        $this->setUser($studentrej);
+        $rejected = $reqservice->ensure_pending($quiz->id, $studentrej->id, 1);
+        $this->setUser($operator);
+        $reqservice->reject($rejected->id, 'Missing ID');
 
         // Student 2: attempt in progress with 1 recorded incident.
         $attemptinprog = $this->start_attempt($quiz, $studentinprog, $operator, $clock);
@@ -105,6 +119,8 @@ final class application_panel_test extends \advanced_testcase {
         $this->assertTrue($state['canoperate']);
         $this->assertSame(1, $state['requestedtotal']);
         $this->assertSame([$pending->id], array_column($state['requested'], 'id'));
+        $this->assertSame([$authorized->id], array_column($state['authorized'], 'id'));
+        $this->assertSame([$rejected->id], array_column($state['rejected'], 'id'));
 
         $this->assertCount(1, $state['inprogress']);
         $inprogcard = $state['inprogress'][0];

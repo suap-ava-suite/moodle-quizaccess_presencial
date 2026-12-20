@@ -111,24 +111,29 @@ export const init = (cmid, page) => {
     const filterButtons = Array.from(root.querySelectorAll('[data-column-filter]'));
     const columns = {
         requested: root.querySelector('[data-column="requested"]'),
+        authorized: root.querySelector('[data-column="authorized"]'),
         inprogress: root.querySelector('[data-column="inprogress"]'),
         completed: root.querySelector('[data-column="completed"]'),
     };
     const lists = {
         requested: root.querySelector('[data-region="list-requested"]'),
+        authorized: root.querySelector('[data-region="list-authorized"]'),
         inprogress: root.querySelector('[data-region="list-inprogress"]'),
         completed: root.querySelector('[data-region="list-completed"]'),
     };
     const emptyMessages = {
         requested: root.querySelector('[data-region="empty-requested"]'),
+        authorized: root.querySelector('[data-region="empty-authorized"]'),
         inprogress: root.querySelector('[data-region="empty-inprogress"]'),
         completed: root.querySelector('[data-region="empty-completed"]'),
     };
     const counts = {
         requested: root.querySelector('[data-region="count-requested"]'),
+        authorized: root.querySelector('[data-region="count-authorized"]'),
         inprogress: root.querySelector('[data-region="count-inprogress"]'),
         completed: root.querySelector('[data-region="count-completed"]'),
         filterRequested: root.querySelector('[data-region="filter-count-requested"]'),
+        filterAuthorized: root.querySelector('[data-region="filter-count-authorized"]'),
         filterInprogress: root.querySelector('[data-region="filter-count-inprogress"]'),
         filterCompleted: root.querySelector('[data-region="filter-count-completed"]'),
     };
@@ -151,6 +156,8 @@ export const init = (cmid, page) => {
         now: Number(initialState.now || root.dataset.serverNow || Math.floor(Date.now() / 1000)),
         requestedtotal: Number(initialState.requestedtotal || 0),
         requested: Array.isArray(initialState.requested) ? initialState.requested : [],
+        authorized: Array.isArray(initialState.authorized) ? initialState.authorized : [],
+        rejected: Array.isArray(initialState.rejected) ? initialState.rejected : [],
         inprogress: Array.isArray(initialState.inprogress) ? initialState.inprogress : [],
         completed: Array.isArray(initialState.completed) ? initialState.completed : [],
     };
@@ -158,6 +165,8 @@ export const init = (cmid, page) => {
     let activeFilter = 'all';
     let currentWarning = '';
     let lastRequestedSignature = JSON.stringify(state.requested);
+    let lastAuthorizedSignature = JSON.stringify(state.authorized);
+    let lastCompletedSignature = JSON.stringify({rejected: state.rejected, completed: state.completed});
     let openAttemptId = null;
     let triggerElement = null;
     let submitting = false;
@@ -256,27 +265,43 @@ export const init = (cmid, page) => {
         return wrapper;
     };
 
-    const buildRequestedCard = (item, preservedDraft) => {
-        const card = el('article', 'presencial-card presencial-request-card');
+    const buildRequestedCard = (item, preservedDraft, hideAuthorize = false) => {
+        const isRejected = item.state === 'rejected';
+        const extraClass = isRejected ? ' presencial-card-rejected' : '';
+        const card = el('article', `presencial-card presencial-request-card${extraClass}`);
         card.dataset.requestId = String(item.id);
         card.dataset.searchText = buildSearchText(item.fullname, item.identity);
 
         card.appendChild(buildStudentBlock(item.fullname, item.pictureurl, item.identity));
 
-        const badges = el('div', 'presencial-card-badges');
-        let stateClass = 'badge-warning bg-warning text-dark';
-        if (item.state === 'authorized') {
-            stateClass = 'badge-success bg-success text-white';
-        } else if (item.state === 'rejected') {
-            stateClass = 'badge-danger bg-danger text-white';
+        if (!hideAuthorize && isRejected) {
+            const badges = el('div', 'presencial-card-badges');
+            const stateLabel = strings[`queuestate${item.state}`] || item.state;
+            badges.appendChild(el('span', 'badge badge-danger bg-danger text-white', stateLabel));
+            card.appendChild(badges);
         }
-        const stateLabel = strings[`queuestate${item.state}`] || item.state;
-        badges.appendChild(el('span', `badge ${stateClass}`, stateLabel));
-        card.appendChild(badges);
 
-        const meta = el('div', 'presencial-card-meta');
-        meta.appendChild(el('span', '', `${strings.queuerequested}: ${item.timecreatedformatted}`));
-        card.appendChild(meta);
+        if (hideAuthorize) {
+            const dl = el('dl', 'presencial-card-meta');
+            const reqRow = document.createElement('div');
+            reqRow.appendChild(el('dt', '', strings.queuerequested));
+            reqRow.appendChild(el('dd', '', item.timecreatedformatted || ''));
+            dl.appendChild(reqRow);
+            if (item.expiresatformatted) {
+                const expRow = document.createElement('div');
+                expRow.appendChild(el('dt', '', strings.queueexpiresat));
+                expRow.appendChild(el('dd', '', item.expiresatformatted));
+                dl.appendChild(expRow);
+            }
+            card.appendChild(dl);
+        } else {
+            const meta = el('div', 'presencial-card-meta');
+            meta.appendChild(el('span', '', `${strings.queuerequested}: ${item.timecreatedformatted}`));
+            card.appendChild(meta);
+            if (isRejected && item.rejectionreason) {
+                card.appendChild(el('div', 'presencial-rejection-reason small text-muted', item.rejectionreason));
+            }
+        }
 
         const actions = el('div', 'presencial-card-actions');
         const form = el('form', 'presencial-queue-actions');
@@ -295,11 +320,13 @@ export const init = (cmid, page) => {
         addHidden('requestid', item.id);
         addHidden('sesskey', sesskey);
 
-        const authBtn = el('button', 'btn btn-primary', strings.queueauthorize);
-        authBtn.type = 'submit';
-        authBtn.name = 'decision';
-        authBtn.value = 'authorize';
-        form.appendChild(authBtn);
+        if (!hideAuthorize) {
+            const authBtn = el('button', 'btn btn-primary', strings.queueauthorize);
+            authBtn.type = 'submit';
+            authBtn.name = 'decision';
+            authBtn.value = 'authorize';
+            form.appendChild(authBtn);
+        }
 
         const details = el('details', 'presencial-rejection');
         if (preservedDraft?.open) {
@@ -333,7 +360,12 @@ export const init = (cmid, page) => {
     };
 
     const buildAttemptCard = (item, isInProgress) => {
-        const extraClass = !isInProgress && item.finishedbyincident ? ' presencial-card-incident-finished' : '';
+        let extraClass = '';
+        if (!isInProgress && item.finishedbyincident) {
+            extraClass = ' presencial-card-incident-finished';
+        } else if (Number(item.incidentcount) > 0) {
+            extraClass = ' presencial-card-has-incidents';
+        }
         const card = el('article', `presencial-card presencial-attempt-card${extraClass}`);
         card.dataset.attemptId = String(item.attemptid);
         card.dataset.columnType = isInProgress ? 'inprogress' : 'completed';
@@ -348,22 +380,13 @@ export const init = (cmid, page) => {
             formatPlaceholder(strings.attemptnumber, item.attemptnumber),
         ));
 
-        let stateLabel;
-        let stateClass;
-        if (!isInProgress && item.finishedbyincident) {
-            stateLabel = strings.attemptfinishedbyincident;
-            stateClass = 'badge-danger bg-danger text-white';
-        } else {
-            stateLabel = strings[`attemptstate_${item.state}`] || item.state;
-            if (item.state === 'overdue') {
-                stateClass = 'badge-warning bg-warning text-dark';
-            } else if (item.state === 'inprogress') {
-                stateClass = 'badge-success bg-success text-white';
-            } else {
-                stateClass = 'badge-secondary bg-secondary text-white';
-            }
+        if (isInProgress && item.state === 'overdue') {
+            const overdueLabel = strings.attemptstate_overdue || item.state;
+            badges.appendChild(el('span', 'badge badge-warning bg-warning text-dark', overdueLabel));
+        } else if (!isInProgress && item.state === 'abandoned' && !item.finishedbyincident) {
+            const abandonedLabel = strings.attemptstate_abandoned || item.state;
+            badges.appendChild(el('span', 'badge badge-secondary bg-secondary text-white', abandonedLabel));
         }
-        badges.appendChild(el('span', `badge ${stateClass}`, stateLabel));
 
         if (item.preauthorized) {
             badges.appendChild(el(
@@ -482,36 +505,54 @@ export const init = (cmid, page) => {
 
     const captureRequestDrafts = () => {
         const drafts = new Map();
-        if (!lists.requested) {
-            return drafts;
-        }
-        lists.requested.querySelectorAll('.presencial-request-card').forEach((cardEl) => {
-            const details = cardEl.querySelector('details.presencial-rejection');
-            const textarea = cardEl.querySelector('textarea[name="reason"]');
-            if (details && textarea) {
-                drafts.set(cardEl.dataset.requestId, {
-                    open: details.open,
-                    reason: textarea.value,
-                });
+        [lists.requested, lists.authorized, lists.completed].forEach((listEl) => {
+            if (!listEl) {
+                return;
             }
+            listEl.querySelectorAll('.presencial-request-card').forEach((cardEl) => {
+                const details = cardEl.querySelector('details.presencial-rejection');
+                const textarea = cardEl.querySelector('textarea[name="reason"]');
+                if (details && textarea) {
+                    drafts.set(cardEl.dataset.requestId, {
+                        open: details.open,
+                        reason: textarea.value,
+                    });
+                }
+            });
         });
         return drafts;
     };
 
     const updateColumnCounts = () => {
+        const completedTotal = state.completed.length + state.rejected.length;
         const pairs = [
             [counts.requested, state.requestedtotal],
             [counts.filterRequested, state.requestedtotal],
+            [counts.authorized, state.authorized.length],
+            [counts.filterAuthorized, state.authorized.length],
             [counts.inprogress, state.inprogress.length],
             [counts.filterInprogress, state.inprogress.length],
-            [counts.completed, state.completed.length],
-            [counts.filterCompleted, state.completed.length],
+            [counts.completed, completedTotal],
+            [counts.filterCompleted, completedTotal],
         ];
         pairs.forEach(([node, value]) => {
             if (node) {
                 node.textContent = String(value);
             }
         });
+    };
+
+    const restoreReasonFocus = (textareaId, selectionStart, selectionEnd) => {
+        if (!textareaId) {
+            return;
+        }
+        const restored = document.getElementById(textareaId);
+        if (restored) {
+            restored.focus();
+            if (selectionStart !== null && selectionEnd !== null) {
+                restored.setSelectionRange(selectionStart, selectionEnd);
+            }
+        }
     };
 
     const renderPanel = () => {
@@ -528,19 +569,21 @@ export const init = (cmid, page) => {
             lastRequestedSignature = requestedSignature;
             const fragment = document.createDocumentFragment();
             state.requested.forEach((item) => {
-                fragment.appendChild(buildRequestedCard(item, drafts.get(String(item.id))));
+                fragment.appendChild(buildRequestedCard(item, drafts.get(String(item.id)), false));
             });
             lists.requested.replaceChildren(fragment);
+            restoreReasonFocus(focusedRequestTextarea, selectionStart, selectionEnd);
+        }
 
-            if (focusedRequestTextarea) {
-                const restored = document.getElementById(focusedRequestTextarea);
-                if (restored) {
-                    restored.focus();
-                    if (selectionStart !== null && selectionEnd !== null) {
-                        restored.setSelectionRange(selectionStart, selectionEnd);
-                    }
-                }
-            }
+        const authorizedSignature = JSON.stringify(state.authorized);
+        if (lists.authorized && authorizedSignature !== lastAuthorizedSignature) {
+            lastAuthorizedSignature = authorizedSignature;
+            const fragment = document.createDocumentFragment();
+            state.authorized.forEach((item) => {
+                fragment.appendChild(buildRequestedCard(item, drafts.get(String(item.id)), true));
+            });
+            lists.authorized.replaceChildren(fragment);
+            restoreReasonFocus(focusedRequestTextarea, selectionStart, selectionEnd);
         }
 
         const isAttemptBtn = activeEl && activeEl.matches &&
@@ -552,10 +595,16 @@ export const init = (cmid, page) => {
             state.inprogress.forEach((item) => fragment.appendChild(buildAttemptCard(item, true)));
             lists.inprogress.replaceChildren(fragment);
         }
-        if (lists.completed) {
+        const completedSignature = JSON.stringify({rejected: state.rejected, completed: state.completed});
+        if (lists.completed && completedSignature !== lastCompletedSignature) {
+            lastCompletedSignature = completedSignature;
             const fragment = document.createDocumentFragment();
+            state.rejected.forEach((item) => {
+                fragment.appendChild(buildRequestedCard(item, drafts.get(String(item.id)), false));
+            });
             state.completed.forEach((item) => fragment.appendChild(buildAttemptCard(item, false)));
             lists.completed.replaceChildren(fragment);
+            restoreReasonFocus(focusedRequestTextarea, selectionStart, selectionEnd);
         }
 
         updateColumnCounts();
@@ -672,6 +721,8 @@ export const init = (cmid, page) => {
             now: Number(result.now),
             requestedtotal: Number(result.requestedtotal),
             requested: Array.isArray(result.requested) ? result.requested : [],
+            authorized: Array.isArray(result.authorized) ? result.authorized : [],
+            rejected: Array.isArray(result.rejected) ? result.rejected : [],
             inprogress: Array.isArray(result.inprogress) ? result.inprogress : [],
             completed: Array.isArray(result.completed) ? result.completed : [],
         };
@@ -687,7 +738,12 @@ export const init = (cmid, page) => {
     const schedulePoll = () => {
         window.clearTimeout(pollTimer);
         pollTimer = window.setTimeout(() => {
-            pollNow().finally(schedulePoll);
+            pollNow().then((result) => {
+                schedulePoll();
+                return result;
+            }).catch(() => {
+                schedulePoll();
+            });
         }, POLL_INTERVAL_MS);
     };
 

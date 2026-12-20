@@ -354,8 +354,12 @@ final class incident_service {
             if ($student) {
                 foreach ($identityfields as $field) {
                     if (isset($student->$field) && $student->$field !== '') {
+                        $labelkey = 'identityfield_' . $field;
+                        $label = get_string_manager()->string_exists($labelkey, 'quizaccess_presencial')
+                            ? get_string($labelkey, 'quizaccess_presencial')
+                            : \core_user\fields::get_display_name($field);
                         $identity[] = [
-                            'label' => \core_user\fields::get_display_name($field),
+                            'label' => $label,
                             'value' => (string) $student->$field,
                         ];
                     }

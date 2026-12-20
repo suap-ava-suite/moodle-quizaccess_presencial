@@ -92,6 +92,24 @@ class quizaccess_presencial extends access_rule_base {
     }
 
     /**
+     * Monitor the active attempt page so the student is redirected promptly if an operator finishes it.
+     *
+     * @param \moodle_page $page Attempt or summary page.
+     */
+    public function setup_attempt_page($page): void {
+        if ($this->quizobj->is_preview_user() || isguestuser()) {
+            return;
+        }
+        $attemptid = optional_param('attempt', 0, PARAM_INT);
+        if ($attemptid <= 0 && $page->has_set_url()) {
+            $attemptid = (int) $page->url->get_param('attempt');
+        }
+        if ($attemptid > 0) {
+            $page->requires->js_call_amd('quizaccess_presencial/attempt_monitor', 'init', [$attemptid]);
+        }
+    }
+
+    /**
      * Explain the pending release process and enhance Moodle's relevant pages.
      *
      * @return string Student-facing explanation.

@@ -132,7 +132,7 @@ Feature: Monitor attempts in three columns and record operational incidents
     And I click on "[data-action='confirm-finish-incident']" "css_element"
     Then I should see "Incident recorded and attempt finished." in the "[data-region='panel-feedback']" "css_element"
     And I should see "Alice Alpha" in the ".presencial-column-completed" "css_element"
-    And I should see "Finished by incident" in the ".presencial-column-completed" "css_element"
+    And ".presencial-column-completed .presencial-card-incident-finished" "css_element" should exist
     And I should not see "Alice Alpha" in the ".presencial-column-inprogress" "css_element"
     # Student cannot continue the finished attempt.
     When I log out

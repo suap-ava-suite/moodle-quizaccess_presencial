@@ -56,7 +56,7 @@ Ao carregar ou atualizar **Minhas Aplicações**, a coluna de solicitações pen
 
 O Professor e a equipe atual de Aplicadores podem autorizar ou rejeitar Solicitações pelo painel e autorizar pela leitura do QR Code dentro da Disponibilidade efetiva do estudante, mesmo antes da abertura ou depois do fechamento gerais. Fora dessa disponibilidade, a decisão é recusada. O Convite por link continua sujeito ao fechamento geral, independentemente dessas exceções.
 
-O painel destaca o nome do Questionário e a disciplina, permite rolagem horizontal da tabela em telas estreitas e reúne **Atualizar** e **Minhas Aplicações** como botões de navegação.
+O painel destaca o nome do Questionário e a disciplina, organiza as solicitações e tentativas em quatro colunas com cartões (Solicitadas, Autorizadas, Em andamento e Concluídas), oferece busca por estudante, filtro por coluna e atualização automática por polling, além de permitir o registro de Ocorrências com opção de encerramento imediato da tentativa.
 
 A mesma página reúne a gestão do **Convite** por link. O Professor pode copiar novamente o mesmo link enquanto o convite estiver ativo. Convites criados antes desta atualização permanecem válidos e precisam ser regenerados para permitir nova cópia. Regenerar substitui imediatamente o segredo anterior; desativar impede seu uso. Desabilitar e reabilitar a regra também exige gerar outro convite.
 
