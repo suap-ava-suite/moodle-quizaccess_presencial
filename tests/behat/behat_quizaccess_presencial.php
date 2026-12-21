@@ -298,14 +298,32 @@ class behat_quizaccess_presencial extends behat_base {
      * @param string $quizidnumber Quiz activity idnumber.
      */
     public function i_try_to_open_the_application_team_management_page_for_without_permission(string $quizidnumber): void {
+        $this->assert_management_access_denied($quizidnumber, 'manage.php');
+    }
+
+    /**
+     * @When I try to open the preauthorized students page for :quizidnumber without permission
+     * @param string $quizidnumber Quiz activity idnumber.
+     */
+    public function open_preauthorized_students_without_permission(string $quizidnumber): void {
+        $this->assert_management_access_denied($quizidnumber, 'preauthorize.php');
+    }
+
+    /**
+     * Check direct access independently of menu visibility.
+     *
+     * @param string $quizidnumber Quiz activity idnumber.
+     * @param string $page Management script name.
+     */
+    private function assert_management_access_denied(string $quizidnumber, string $page): void {
         $cm = $this->get_cm_by_activity_name('quiz', $quizidnumber);
-        $url = new moodle_url('/mod/quiz/accessrule/presencial/manage.php', ['cmid' => $cm->id]);
+        $url = new moodle_url('/mod/quiz/accessrule/presencial/' . $page, ['cmid' => $cm->id]);
         $previousurl = $this->getSession()->getCurrentUrl();
         $this->getSession()->visit($this->locate_path($url->out_as_local_url(false)));
 
         $error = $this->getSession()->getPage()->find('css', '[data-rel="fatalerror"]');
         if (!$error || !str_contains($error->getText(), 'Sorry, but you do not currently have permissions to do that')) {
-            throw new \Exception('Direct access to the application-team management page was not denied.');
+            throw new \Exception('Direct access to the management page was not denied.');
         }
 
         // Leave the expected error page before Moodle's automatic exception check runs.

@@ -70,6 +70,7 @@ $data = [
     'requestid' => $request->id,
     'state' => $state,
     'pending' => $pending,
+    'showqr' => $request->preauthorizationid === null,
     'authorized' => $state === release_request::STATE_AUTHORIZED,
     'rejected' => $state === release_request::STATE_REJECTED,
     'rejectionreason' => $request->rejectionreason,

@@ -162,7 +162,8 @@ final class qr_authorization {
      */
     private static function revisable(\stdClass $record, int $now): bool {
         // QR refusal must not materialize an expiry, unlike an ordinary decision.
-        return !empty($record->active) && in_array($record->state, release_request::revisable_states(), true) &&
+        return empty($record->preauthorizationid) && !empty($record->active) &&
+            in_array($record->state, release_request::revisable_states(), true) &&
             ($record->state === release_request::STATE_REJECTED || (int) $record->expiresat > $now);
     }
 
