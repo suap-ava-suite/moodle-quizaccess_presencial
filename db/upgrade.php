@@ -286,5 +286,31 @@ function xmldb_quizaccess_presencial_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026121700, 'quizaccess', 'presencial');
     }
+    if ($oldversion < 2026122000) {
+        $table = new xmldb_table('quizaccess_presencial_incident');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('quizid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('attemptid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('attemptnumber', XMLDB_TYPE_INTEGER, '6', null, XMLDB_NOTNULL, null, null);
+        $table->add_field('description', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL, null, null);
+        $table->add_field('action', XMLDB_TYPE_CHAR, '20', null, XMLDB_NOTNULL, null, 'record');
+        $table->add_field('noteid', XMLDB_TYPE_INTEGER, '10', null, null, null, null);
+        $table->add_field('createdby', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('quizid', XMLDB_KEY_FOREIGN, ['quizid'], 'quiz', ['id']);
+        $table->add_key('attemptid', XMLDB_KEY_FOREIGN, ['attemptid'], 'quiz_attempts', ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_index('quizattempt', XMLDB_INDEX_NOTUNIQUE, ['quizid', 'attemptid']);
+        $table->add_index('quiztimecreated', XMLDB_INDEX_NOTUNIQUE, ['quizid', 'timecreated']);
+        $table->add_index('useridquiz', XMLDB_INDEX_NOTUNIQUE, ['userid', 'quizid']);
+        $table->add_index('createdbyquiz', XMLDB_INDEX_NOTUNIQUE, ['createdby', 'quizid']);
+
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026122000, 'quizaccess', 'presencial');
+    }
     return true;
 }

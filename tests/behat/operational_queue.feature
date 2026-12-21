@@ -40,11 +40,11 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
-    Then I should see "Student One" in the ".presencial-queue" "css_element"
+    And I follow "Open panel"
+    Then I should see "Student One" in the ".presencial-column-requested" "css_element"
     And the operational identity should not link to student profiles
-    When I click on "Authorize" "button" in the "Student One" "table_row"
-    Then I should see "Authorized" in the "Student One" "table_row"
+    When I click on "Authorize" "button" in the ".presencial-column-requested .presencial-request-card" "css_element"
+    Then I should see "Student One" in the ".presencial-column-authorized" "css_element"
     And there should be no attempt for "Quiz 1" as "student1"
     When I log out
     And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
@@ -64,17 +64,18 @@ Feature: Decide requests in the operational queue
     And I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then "Rejection reason" "field" should not be visible
-    When I click on ".presencial-rejection > summary" "css_element" in the "Student One" "table_row"
+    When I click on ".presencial-rejection > summary" "css_element" in the ".presencial-column-requested .presencial-request-card" "css_element"
     Then "Rejection reason" "field" should be visible
-    And I should see "Pending" in the "Student One" "table_row"
-    When I click on "Confirm rejection" "button" in the "Student One" "table_row"
+    And I should see "Student One" in the ".presencial-column-requested" "css_element"
+    When I click on "Confirm rejection" "button" in the ".presencial-column-requested .presencial-request-card" "css_element"
     Then I should see "Enter a reason for rejecting this request"
     And "Rejection reason" "field" should be visible
     When I set the field "Rejection reason" to "Please bring your identification."
-    And I click on "Confirm rejection" "button" in the "Student One" "table_row"
-    Then I should see "Rejected" in the "Student One" "table_row"
+    And I click on "Confirm rejection" "button" in the ".presencial-column-requested .presencial-request-card" "css_element"
+    Then I should see "Student One" in the ".presencial-column-completed" "css_element"
+    And I should see "Rejected" in the ".presencial-column-completed" "css_element"
     When I log out
     And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
     And I open the latest release request for "Quiz 1" for "student1"
@@ -133,10 +134,10 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
-    Then I should see "Rejected" in the "Student One" "table_row"
-    When I click on "Authorize" "button" in the "Student One" "table_row"
-    Then I should see "Authorized" in the "Student One" "table_row"
+    And I follow "Open panel"
+    Then I should see "Rejected" in the ".presencial-column-completed" "css_element"
+    When I click on "Authorize" "button" in the ".presencial-column-completed .presencial-request-card" "css_element"
+    Then I should see "Student One" in the ".presencial-column-authorized" "css_element"
 
   @javascript @effective_availability
   Scenario: A student with an extended closing receives release after general closing
@@ -151,11 +152,11 @@ Feature: Decide requests in the operational queue
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
-    Then I should see "Student One" in the ".presencial-queue" "css_element"
+    And I follow "Open panel"
+    Then I should see "Student One" in the ".presencial-column-requested" "css_element"
     And the operational identity should not link to student profiles
-    When I click on "Authorize" "button" in the "Student One" "table_row"
-    Then I should see "Authorized" in the "Student One" "table_row"
+    When I click on "Authorize" "button" in the ".presencial-column-requested .presencial-request-card" "css_element"
+    Then I should see "Student One" in the ".presencial-column-authorized" "css_element"
     When I log out
     And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
     And I press "Attempt quiz"
@@ -164,6 +165,17 @@ Feature: Decide requests in the operational queue
     Then I should see "Question 1"
     And the release request for attempt 1 of "Quiz 1" for "student1" should be consumed
     When I log out
+    And I log in as "applicator1"
+    And I follow "My applications" in the user menu
+    And I follow "Open panel"
+    Then I should see "Student One" in the ".presencial-column-inprogress" "css_element"
+    When I log out
+    And I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    And I press "Continue your attempt"
+    And I press "Finish attempt ..."
+    And I press "Submit all and finish"
+    And I click on "Submit all and finish" "button" in the "Submit all your answers and finish?" "dialogue"
+    And I log out
     And I log in as "applicator1"
     Then I should not see "My applications"
     And accessing the application panel for "Quiz 1" should be denied

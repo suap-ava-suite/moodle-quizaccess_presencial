@@ -22,31 +22,32 @@
     Context variables required for this template:
     * actionurl - Decision endpoint URL.
     * cmid - Quiz course-module identifier.
-    * page - Current queue page.
     * requestid - Release request identifier.
     * sesskey - Moodle session key.
     * reason - Current or submitted rejection explanation.
     * showreason - Keep rejection fields open after a validation error.
+    * hideauthorize - Hide the Authorize button when the request is already authorized.
 
     Example context (json):
     {
         "actionurl": "/mod/quiz/accessrule/presencial/application.php?cmid=1",
         "cmid": 1,
-        "page": 0,
         "requestid": 1,
         "sesskey": "example",
         "reason": "",
-        "showreason": false
+        "showreason": false,
+        "hideauthorize": false
     }
 }}
 <form method="post" action="{{actionurl}}" class="presencial-queue-actions">
     <input type="hidden" name="cmid" value="{{cmid}}">
-    <input type="hidden" name="page" value="{{page}}">
     <input type="hidden" name="requestid" value="{{requestid}}">
     <input type="hidden" name="sesskey" value="{{sesskey}}">
+    {{^hideauthorize}}
     <button type="submit" name="decision" value="authorize" class="btn btn-primary">
         {{#str}}queueauthorize, quizaccess_presencial{{/str}}
     </button>
+    {{/hideauthorize}}
     <details class="presencial-rejection"{{#showreason}} open{{/showreason}}>
         <summary class="btn btn-outline-danger">
             {{#str}}queuereject, quizaccess_presencial{{/str}}

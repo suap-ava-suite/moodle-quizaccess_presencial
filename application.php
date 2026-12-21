@@ -15,14 +15,14 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Protected standalone application panel for one quiz.
+ * Protected standalone four-column Application panel for one quiz.
  *
  * @package    quizaccess_presencial
  * @copyright  2026 SUAP AVA Suite
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-use quizaccess_presencial\local\operational_queue;
+use quizaccess_presencial\local\application_panel;
 use quizaccess_presencial\local\release_request_service;
 use quizaccess_presencial\output\quiz_availability;
 
@@ -30,7 +30,6 @@ require_once(__DIR__ . '/../../../../config.php');
 
 require_login(null, false);
 $cmid = required_param('cmid', PARAM_INT);
-$page = max(0, optional_param('page', 0, PARAM_INT));
 $url = new moodle_url('/mod/quiz/accessrule/presencial/application.php', ['cmid' => $cmid]);
 $listurl = new moodle_url('/mod/quiz/accessrule/presencial/applications.php');
 $PAGE->set_url($url);
@@ -39,11 +38,13 @@ $PAGE->set_pagelayout('standard');
 $PAGE->set_cacheable(false);
 $PAGE->set_title(get_string('applicationpanel', 'quizaccess_presencial'));
 $PAGE->set_heading(get_string('applicationpanel', 'quizaccess_presencial'));
-$panel = operational_queue::get_panel($cmid, $page);
+
+$panel = application_panel::get_state($cmid);
 $application = $panel['application'];
 $error = null;
 $submittedid = 0;
 $submittedreason = '';
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     require_sesskey();
     $submittedid = required_param('requestid', PARAM_INT);
@@ -61,19 +62,60 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         } else {
             throw new invalid_parameter_exception('Unknown decision.');
         }
-        redirect(new moodle_url($url, ['page' => $page]));
+        redirect($url);
     } catch (moodle_exception $exception) {
         if (!in_array($exception->errorcode, ['rejectionreasonrequired', 'requestnotrevisable'], true)) {
             throw $exception;
         }
         $error = $exception->getMessage();
-        $panel = operational_queue::get_panel($cmid, $page);
+        $panel = application_panel::get_state($cmid);
         $application = $panel['application'];
     }
 }
-$queue = $panel['queue'];
+
 $PAGE->navbar->add(get_string('myapplications', 'quizaccess_presencial'), $listurl);
 $PAGE->navbar->add(get_string('applicationpanel', 'quizaccess_presencial'));
+
+if (!empty($application['canoperate'])) {
+    $strings = [
+        'attemptnumber' => get_string('attemptnumber', 'quizaccess_presencial', '{$a}'),
+        'attemptstarted' => get_string('attemptstarted', 'quizaccess_presencial'),
+        'attemptfinished' => get_string('attemptfinished', 'quizaccess_presencial'),
+        'attemptduration' => get_string('attemptduration', 'quizaccess_presencial'),
+        'attemptpreauthorized' => get_string('attemptpreauthorized', 'quizaccess_presencial'),
+        'attemptfinishedbyincident' => get_string('attemptfinishedbyincident', 'quizaccess_presencial'),
+        'attemptstate_inprogress' => get_string('attemptstate_inprogress', 'quizaccess_presencial'),
+        'attemptstate_overdue' => get_string('attemptstate_overdue', 'quizaccess_presencial'),
+        'attemptstate_finished' => get_string('attemptstate_finished', 'quizaccess_presencial'),
+        'attemptstate_abandoned' => get_string('attemptstate_abandoned', 'quizaccess_presencial'),
+        'queuerequested' => get_string('queuerequested', 'quizaccess_presencial'),
+        'queueexpiresat' => get_string('queueexpiresat', 'quizaccess_presencial'),
+        'queuestatepending' => get_string('queuestatepending', 'quizaccess_presencial'),
+        'queuestateauthorized' => get_string('queuestateauthorized', 'quizaccess_presencial'),
+        'queuestaterejected' => get_string('queuestaterejected', 'quizaccess_presencial'),
+        'queueauthorize' => get_string('queueauthorize', 'quizaccess_presencial'),
+        'queuereject' => get_string('queuereject', 'quizaccess_presencial'),
+        'queuerejectconfirm' => get_string('queuerejectconfirm', 'quizaccess_presencial'),
+        'rejectionreason' => get_string('rejectionreason', 'quizaccess_presencial'),
+        'incidentrecord' => get_string('incidentrecord', 'quizaccess_presencial'),
+        'incidentcount' => get_string('incidentcount', 'quizaccess_presencial', '{$a}'),
+        'incidentdescriptionrequired' => get_string('incidentdescriptionrequired', 'quizaccess_presencial'),
+        'incidenthistoryempty' => get_string('incidenthistoryempty', 'quizaccess_presencial'),
+        'incidentaction_record' => get_string('incidentaction_record', 'quizaccess_presencial'),
+        'incidentaction_finish' => get_string('incidentaction_finish', 'quizaccess_presencial'),
+        'incidenttimeout' => get_string('incidenttimeout', 'quizaccess_presencial'),
+    ];
+    $initialpayload = [
+        'now' => $panel['now'],
+        'requestedtotal' => (int) $panel['requested']['total'],
+        'requested' => $panel['requested']['items'],
+        'authorized' => $panel['authorized'],
+        'rejected' => $panel['rejected'],
+        'inprogress' => $panel['inprogress'],
+        'completed' => $panel['completed'],
+    ];
+    $PAGE->requires->js_call_amd('quizaccess_presencial/application_panel', 'init', [$cmid]);
+}
 
 echo $OUTPUT->header();
 echo html_writer::tag('p', format_string(
@@ -90,48 +132,128 @@ echo html_writer::tag('p', get_string('applicationperiod', 'quizaccess_presencia
     'start' => quiz_availability::format_opening((int) $application['timeopen']),
     'end' => quiz_availability::format_closing((int) $application['timeclose']),
 ]));
+
 if (!$application['canoperate']) {
     echo html_writer::tag('p', get_string('applicationnotstarted', 'quizaccess_presencial'));
 } else {
     if ($error !== null) {
         echo $OUTPUT->notification($error, 'notifyproblem');
     }
-    echo $OUTPUT->heading(get_string('operationalqueue', 'quizaccess_presencial'), 3);
-    $table = new html_table();
-    $table->attributes['class'] = 'generaltable presencial-queue';
-    $table->head = array_map(
-        fn($key) => get_string($key, 'quizaccess_presencial'),
-        ['queuestudent', 'queuestatus', 'queuerequested', 'queueactions']
-    );
-    foreach ($queue['items'] as $item) {
-        $identity = html_writer::empty_tag('img', ['src' => $item['pictureurl'], 'alt' => '',
-            'width' => 35, 'height' => 35, 'class' => 'userpicture']);
-        $identity .= ' ' . s($item['fullname']);
-        foreach ($item['identity'] as $field) {
-            $identity .= html_writer::tag('div', s($field['label']) . ': ' . s($field['value']));
+
+    $buildsearch = static function (string $fullname, array $identity): string {
+        $parts = [$fullname];
+        foreach ($identity as $field) {
+            $parts[] = $field['value'];
         }
+        return core_text::strtolower(implode(' ', $parts));
+    };
+
+    $formatrequestcard = static function (
+        array $item,
+        bool $hideauthorize
+    ) use (
+        $url,
+        $cmid,
+        $submittedid,
+        $submittedreason,
+        $error,
+        $buildsearch
+    ): array {
+        $showstatebadge = $item['state'] === 'rejected';
         $reason = $submittedid === $item['id'] ? $submittedreason : $item['rejectionreason'];
-        $form = $OUTPUT->render_from_template('quizaccess_presencial/queue_actions', [
+        return [
+            'id' => $item['id'],
+            'requestid' => $item['id'],
             'actionurl' => $url->out(false),
             'cmid' => $cmid,
-            'page' => $page,
-            'requestid' => $item['id'],
             'sesskey' => sesskey(),
             'reason' => $reason,
             'showreason' => $error !== null && $submittedid === $item['id'],
-        ]);
-        $table->data[] = [$identity, get_string('queuestate' . $item['state'], 'quizaccess_presencial'),
-            userdate($item['timecreated']), $form];
-    }
-    if ($queue['total']) {
-        echo html_writer::div(html_writer::table($table), 'table-responsive');
-        echo $OUTPUT->paging_bar($queue['total'], $page, 20, $url);
-    } else {
-        echo html_writer::tag('p', get_string('queueempty', 'quizaccess_presencial'));
-    }
+            'hideauthorize' => $hideauthorize,
+            'fullname' => $item['fullname'],
+            'pictureurl' => $item['pictureurl'],
+            'identity' => $item['identity'],
+            'showstatebadge' => $showstatebadge,
+            'statelabel' => $showstatebadge ? get_string('queuestate' . $item['state'], 'quizaccess_presencial') : '',
+            'stateclass' => $showstatebadge ? 'badge-danger bg-danger text-white' : '',
+            'timecreatedformatted' => $item['timecreatedformatted'],
+            'expiresatformatted' => $item['expiresatformatted'] ?? '',
+            'searchtext' => $buildsearch($item['fullname'], $item['identity']),
+        ];
+    };
+
+    $requestedcards = array_map(
+        static fn(array $item): array => $formatrequestcard($item, false),
+        $panel['requested']['items'],
+    );
+    $authorizedcards = array_map(
+        static fn(array $item): array => $formatrequestcard($item, true),
+        $panel['authorized'],
+    );
+    $rejectedcards = array_map(
+        static fn(array $item): array => $formatrequestcard($item, false),
+        $panel['rejected'],
+    );
+
+    $formatattempt = static function (array $card, bool $isinprogress) use ($buildsearch): array {
+        $showstatebadge = ($isinprogress && $card['state'] === 'overdue') ||
+            (!$isinprogress && $card['state'] === 'abandoned' && empty($card['finishedbyincident']));
+        $statelabel = $showstatebadge ? get_string('attemptstate_' . $card['state'], 'quizaccess_presencial') : '';
+        $stateclass = $card['state'] === 'overdue'
+            ? 'badge-warning bg-warning text-dark'
+            : 'badge-secondary bg-secondary text-white';
+        return [
+            'attemptid' => $card['attemptid'],
+            'attemptnumberlabel' => get_string('attemptnumber', 'quizaccess_presencial', $card['attemptnumber']),
+            'fullname' => $card['fullname'],
+            'pictureurl' => $card['pictureurl'],
+            'identity' => $card['identity'],
+            'showstatebadge' => $showstatebadge,
+            'statelabel' => $statelabel,
+            'stateclass' => $stateclass,
+            'timestart' => $card['timestart'],
+            'timestartformatted' => $card['timestartformatted'],
+            'timefinishformatted' => $card['timefinishformatted'],
+            'durationformatted' => $card['durationformatted'],
+            'preauthorized' => !empty($card['preauthorized']),
+            'finishedbyincident' => !empty($card['finishedbyincident']),
+            'hasincidents' => $card['incidentcount'] > 0,
+            'incidentcountlabel' => get_string('incidentcount', 'quizaccess_presencial', $card['incidentcount']),
+            'searchtext' => $buildsearch($card['fullname'], $card['identity']),
+        ];
+    };
+
+    $inprogresscards = array_map(
+        static fn(array $card): array => $formatattempt($card, true),
+        $panel['inprogress'],
+    );
+    $completedcards = array_map(
+        static fn(array $card): array => $formatattempt($card, false),
+        $panel['completed'],
+    );
+
+    echo $OUTPUT->render_from_template('quizaccess_presencial/application_panel', [
+        'cmid' => $cmid,
+        'actionurl' => $url->out(false),
+        'sesskey' => sesskey(),
+        'now' => $panel['now'],
+        'initialstatejson' => json_encode($initialpayload, JSON_THROW_ON_ERROR),
+        'stringsjson' => json_encode($strings, JSON_THROW_ON_ERROR),
+        'requestedtotal' => (int) $panel['requested']['total'],
+        'requestedcount' => count($requestedcards),
+        'authorizedcount' => count($authorizedcards),
+        'inprogresscount' => count($inprogresscards),
+        'completedcount' => count($completedcards) + count($rejectedcards),
+        'hasrequested' => !empty($requestedcards),
+        'hasauthorized' => !empty($authorizedcards),
+        'hasinprogress' => !empty($inprogresscards),
+        'hascompleted' => !empty($completedcards) || !empty($rejectedcards),
+        'requested' => $requestedcards,
+        'authorized' => $authorizedcards,
+        'rejected' => $rejectedcards,
+        'inprogress' => $inprogresscards,
+        'completed' => $completedcards,
+    ]);
 }
-echo html_writer::start_div('presencial-panel-navigation');
-echo html_writer::link(new moodle_url($url, ['page' => $page]), get_string('refresh'), ['class' => 'btn btn-secondary']);
-echo html_writer::link($listurl, get_string('myapplications', 'quizaccess_presencial'), ['class' => 'btn btn-secondary']);
-echo html_writer::end_div();
+
 echo $OUTPUT->footer();

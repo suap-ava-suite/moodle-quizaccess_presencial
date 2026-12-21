@@ -153,7 +153,11 @@ final class operational_queue {
             $identity = [];
             foreach ($identityfields as $field) {
                 if (isset($user->$field) && $user->$field !== '') {
-                    $identity[] = ['label' => \core_user\fields::get_display_name($field), 'value' => $user->$field];
+                    $labelkey = 'identityfield_' . $field;
+                    $label = get_string_manager()->string_exists($labelkey, 'quizaccess_presencial')
+                        ? get_string($labelkey, 'quizaccess_presencial')
+                        : \core_user\fields::get_display_name($field);
+                    $identity[] = ['label' => $label, 'value' => $user->$field];
                 }
             }
             $picture = new \user_picture($user);

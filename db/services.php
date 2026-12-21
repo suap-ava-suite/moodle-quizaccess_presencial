@@ -49,4 +49,28 @@ $functions = [
         'ajax' => true,
         'loginrequired' => true,
     ],
+    'quizaccess_presencial_get_panel_state' => [
+        'classname' => '\\quizaccess_presencial\\external\\get_panel_state',
+        'methodname' => 'execute',
+        'description' => 'Read the current three-column operational state of the Application panel.',
+        'type' => 'read',
+        'ajax' => true,
+        'loginrequired' => true,
+    ],
+    'quizaccess_presencial_record_incident' => [
+        'classname' => '\\quizaccess_presencial\\external\\record_incident',
+        'methodname' => 'execute',
+        'description' => 'Record an operational incident for a quiz attempt and optionally finish it.',
+        'type' => 'write',
+        'ajax' => true,
+        'loginrequired' => true,
+    ],
+    'quizaccess_presencial_read_attempt_status' => [
+        'classname' => '\\quizaccess_presencial\\external\\read_attempt_status',
+        'methodname' => 'execute',
+        'description' => 'Read the current state of the logged-in student\'s quiz attempt.',
+        'type' => 'read',
+        'ajax' => true,
+        'loginrequired' => true,
+    ],
 ];
