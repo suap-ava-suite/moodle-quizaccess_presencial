@@ -53,7 +53,7 @@ class preauthorization extends \moodleform {
             'students',
             get_string('eligiblestudents', 'quizaccess_presencial'),
             $options,
-            ['multiple' => 'multiple', 'size' => 10]
+            ['multiple' => 'multiple', 'size' => 10, 'class' => 'quizaccess-presencial-students']
         );
         $mform->setType('students', PARAM_INT);
         $mform->addRule('students', get_string('required'), 'required', null, 'client');
