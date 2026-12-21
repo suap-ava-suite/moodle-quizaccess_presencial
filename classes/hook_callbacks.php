@@ -73,6 +73,19 @@ final class hook_callbacks {
             $node->make_active();
         }
 
+        $preauthurl = new \moodle_url('/mod/quiz/accessrule/presencial/preauthorize.php', ['cmid' => $page->cm->id]);
+        $preauthnode = $settings->add(
+            get_string('preauthorizedstudents', 'quizaccess_presencial'),
+            $preauthurl,
+            \navigation_node::TYPE_SETTING,
+            null,
+            'quizaccess_presencial_preauthorizations',
+        );
+        $preauthnode->set_force_into_more_menu(true);
+        if ($page->url->compare($preauthurl, URL_MATCH_EXACT)) {
+            $preauthnode->make_active();
+        }
+
         $incidentsurl = new \moodle_url('/mod/quiz/accessrule/presencial/incidents.php', ['cmid' => $page->cm->id]);
         $incidentsnode = $settings->add(
             get_string('incidentspage', 'quizaccess_presencial'),

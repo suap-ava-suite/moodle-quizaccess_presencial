@@ -43,6 +43,7 @@ final class metadata_test extends \basic_testcase {
                 'quizaccess_presencial_delegation',
                 'quizaccess_presencial_incident',
                 'quizaccess_presencial_invite',
+                'quizaccess_presencial_preauth',
                 'quizaccess_presencial_req',
                 'core_notes',
                 'tool_log',
@@ -62,8 +63,11 @@ final class metadata_test extends \basic_testcase {
         ], array_keys($items['quizaccess_presencial_invite']->get_privacy_fields()));
         $this->assertEqualsCanonicalizing([
             'quizid', 'userid', 'attemptnumber', 'state', 'rejectionreason', 'timecreated', 'expiresat', 'timemodified',
-            'qrtokenhash', 'qrexpiresat', 'active',
+            'qrtokenhash', 'qrexpiresat', 'active', 'preauthorizationid',
         ], array_keys($items['quizaccess_presencial_req']->get_privacy_fields()));
+        $this->assertEqualsCanonicalizing([
+            'quizid', 'userid', 'createdby', 'revokedby', 'timecreated', 'timemodified', 'timerevoked',
+        ], array_keys($items['quizaccess_presencial_preauth']->get_privacy_fields()));
         $this->assertInstanceOf(\core_privacy\local\metadata\types\subsystem_link::class, $items['core_notes']);
         $this->assertSame('privacy:metadata:notes', $items['core_notes']->get_summary());
         $this->assertInstanceOf(\core_privacy\local\metadata\types\subsystem_link::class, $items['tool_log']);

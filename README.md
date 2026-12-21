@@ -274,3 +274,39 @@ GNU GPL v3 ou posterior. Consulte `LICENSE`.
 Na espera da Solicitação, o estudante apresenta o QR Code temporário ao Professor ou Aplicador. O código é substituído automaticamente a cada 60 segundos; cada código válido pode ser usado uma única vez. Após a leitura, o operador autenticado autoriza a Solicitação imediatamente, e o estudante ainda confirma o início da tentativa. A leitura usa JavaScript, armazenamento de sessão e os cabeçalhos Fetch Metadata do navegador. O site deve usar HTTPS, salvo em `localhost`; navegadores e aplicativos leitores que não enviem esses cabeçalhos não conseguem usar o fluxo.
 
 Links para o QR Code abertos a partir de conteúdo do próprio Moodle são recusados. Essa restrição reduz o risco de uma autorização por link, mas não comprova que uma navegação direta tenha vindo da câmera.
+
+## Pré-autorização individual
+
+O Professor com `mod/quiz:manage` encontra **Estudantes pré-autorizados** no menu
+**Mais** do Questionário. A página permite selecionar vários estudantes com
+`mod/quiz:attempt`, consultar as Pré-autorizações vigentes e revogá-las
+individualmente. A concessão pode ser preparada com o Questionário fechado ou com
+a Liberação Presencial desabilitada. Não há motivo nem datas próprias. Concessões
+repetidas preservam o mesmo registro; depois de uma revogação, uma nova concessão
+cria outro registro e preserva o anterior.
+
+O estudante pré-autorizado vê um aviso no Questionário e entra na tentativa com
+um clique, sem espera por decisão presencial. Cada tentativa recebe uma
+Solicitação já autorizada, vinculada à Pré-autorização, e uma Autorização de
+tentativa de uso único, consumida pelo fluxo normal de criação. Senha, limite de
+tentativas e demais verificações do Moodle continuam valendo. Ao cancelar uma
+verificação nativa, o estudante retorna à espera com o estado autorizado e o
+botão **Iniciar tentativa**. Retomar uma tentativa criada não exige outra
+autorização.
+
+A Pré-autorização produz efeito somente dentro da Disponibilidade efetiva do
+estudante, incluindo exceções individuais e de grupo. A autorização de cada
+tentativa respeita a validade administrativa e termina, no máximo, no fechamento
+efetivo. A Pré-autorização acompanha adiamentos, prorrogações e reaberturas;
+desabilitar a Liberação Presencial suspende seu efeito e reabilitá-la o recupera.
+Após revogar, novas Solicitações seguem o fluxo presencial. As transições
+imediatas de Solicitações existentes são tratadas na issue #64; o isolamento da
+Fila operacional está na issue #63 e a concessão a grupos, na issue #65.
+
+Concessão e revogação geram eventos Moodle com o Professor e o estudante. Os
+eventos de Solicitação registram a origem e a Pré-autorização usada, sem motivo.
+A Privacy API exporta as Pré-autorizações do estudante e as ações dos responsáveis;
+a exclusão remove os registros do estudante e anonimiza os responsáveis nos
+registros de terceiros. A exclusão do Questionário remove as Pré-autorizações.
+O aplicativo Moodle e os web services continuam sem suporte a iniciar tentativas
+com Liberação Presencial.

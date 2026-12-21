@@ -64,6 +64,12 @@ final class management_navigation_test extends \advanced_testcase {
         $url = new \moodle_url('/mod/quiz/accessrule/presencial/manage.php', ['cmid' => $cm->id]);
         $links = $xpath->query('//nav//a[@href="' . $url->out(false) . '"]');
         $this->assertCount($expected ? 1 : 0, $links);
+        $preauthurl = new \moodle_url('/mod/quiz/accessrule/presencial/preauthorize.php', ['cmid' => $cm->id]);
+        $preauthlinks = $xpath->query('//nav//a[@href="' . $preauthurl->out(false) . '"]');
+        $this->assertCount($expected ? 1 : 0, $preauthlinks);
+        if ($expected) {
+            $this->assertSame('true', $preauthlinks->item(0)->parentNode->getAttribute('data-forceintomoremenu'));
+        }
         if ($expected) {
             $this->assertSame(get_string('manageapplicators', 'quizaccess_presencial'), trim($links->item(0)->textContent));
             $this->assertSame('true', $links->item(0)->parentNode->getAttribute('data-forceintomoremenu'));

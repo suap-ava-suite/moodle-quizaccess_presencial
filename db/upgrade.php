@@ -244,6 +244,48 @@ function xmldb_quizaccess_presencial_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026120400, 'quizaccess', 'presencial');
     }
+    if ($oldversion < 2026121700) {
+        $table = new xmldb_table('quizaccess_presencial_preauth');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);
+        $table->add_field('quizid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('userid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('createdby', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timemodified', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('timerevoked', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_field('revokedby', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0');
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('quizid', XMLDB_KEY_FOREIGN, ['quizid'], 'quiz', ['id']);
+        $table->add_key('userid', XMLDB_KEY_FOREIGN, ['userid'], 'user', ['id']);
+        $table->add_index('quizuserid', XMLDB_INDEX_NOTUNIQUE, ['quizid', 'userid']);
+        $table->add_index('createdbyquiz', XMLDB_INDEX_NOTUNIQUE, ['createdby', 'quizid']);
+        $table->add_index('revokedbyquiz', XMLDB_INDEX_NOTUNIQUE, ['revokedby', 'quizid']);
+        if (!$dbman->table_exists($table)) {
+            $dbman->create_table($table);
+        }
+        $requests = new xmldb_table('quizaccess_presencial_req');
+        $field = new xmldb_field('preauthorizationid', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'userid');
+        if (!$dbman->field_exists($requests, $field)) {
+            $dbman->add_field($requests, $field);
+        }
+        $key = new xmldb_key(
+            'preauthorizationid',
+            XMLDB_KEY_FOREIGN,
+            ['preauthorizationid'],
+            'quizaccess_presencial_preauth',
+            ['id']
+        );
+        if (
+            !$dbman->index_exists($requests, new xmldb_index(
+                'preauthorizationid',
+                XMLDB_INDEX_NOTUNIQUE,
+                ['preauthorizationid']
+            ))
+        ) {
+            $dbman->add_key($requests, $key);
+        }
+        upgrade_plugin_savepoint(true, 2026121700, 'quizaccess', 'presencial');
+    }
     if ($oldversion < 2026122000) {
         $table = new xmldb_table('quizaccess_presencial_incident');
         $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE, null);

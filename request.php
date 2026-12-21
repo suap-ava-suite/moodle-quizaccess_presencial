@@ -24,6 +24,9 @@
 
 use mod_quiz\quiz_attempt;
 use mod_quiz\quiz_settings;
+use quizaccess_presencial\local\attempt_start_controller;
+use quizaccess_presencial\local\preauthorization_manager;
+use quizaccess_presencial\local\release_request;
 use quizaccess_presencial\local\release_request_service;
 
 require_once(__DIR__ . '/../../../../config.php');
@@ -68,8 +71,10 @@ if ($quizobj->is_preview_user()) {
     redirect($quizobj->start_attempt_url($page));
 }
 
-// Leave any other Moodle preflight interaction to the core's standard route.
-if ($accessmanager->is_preflight_check_required(null)) {
+if (
+    !preauthorization_manager::find_for_student($quizobj->get_quizid(), (int) $USER->id) &&
+        $accessmanager->is_preflight_check_required(null)
+) {
     redirect($quizobj->start_attempt_url($page));
 }
 
@@ -85,6 +90,17 @@ try {
         redirect($quizobj->attempt_url($attempt->id, $page));
     }
     throw $exception;
+}
+
+if ($request->preauthorizationid && $request->state === release_request::STATE_AUTHORIZED) {
+    // Continue this authenticated POST through the same native preflight and consumption route.
+    attempt_start_controller::run($request->id);
+    exit;
+}
+
+// Leave any other Moodle preflight interaction to the core's standard route.
+if ($accessmanager->is_preflight_check_required(null)) {
+    redirect($quizobj->start_attempt_url($page));
 }
 
 redirect(new moodle_url('/mod/quiz/accessrule/presencial/wait.php', ['requestid' => $request->id]));

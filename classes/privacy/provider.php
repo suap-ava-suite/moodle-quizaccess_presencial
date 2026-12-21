@@ -79,6 +79,7 @@ class provider implements
             'timeexpires' => 'privacy:metadata:invite:timeexpires',
         ], 'privacy:metadata:invite');
         $collection->add_database_table('quizaccess_presencial_req', [
+            'preauthorizationid' => 'privacy:metadata:request:preauthorizationid',
             'active' => 'privacy:metadata:request:active',
             'userid' => 'privacy:metadata:request:userid',
             'quizid' => 'privacy:metadata:request:quizid',
@@ -91,6 +92,15 @@ class provider implements
             'expiresat' => 'privacy:metadata:request:expiresat',
             'timemodified' => 'privacy:metadata:request:timemodified',
         ], 'privacy:metadata:request');
+        $collection->add_database_table('quizaccess_presencial_preauth', [
+            'quizid' => 'privacy:metadata:preauthorization:quizid',
+            'userid' => 'privacy:metadata:preauthorization:userid',
+            'createdby' => 'privacy:metadata:preauthorization:createdby',
+            'revokedby' => 'privacy:metadata:preauthorization:revokedby',
+            'timecreated' => 'privacy:metadata:preauthorization:timecreated',
+            'timemodified' => 'privacy:metadata:preauthorization:timemodified',
+            'timerevoked' => 'privacy:metadata:preauthorization:timerevoked',
+        ], 'privacy:metadata:preauthorization');
         $collection->add_database_table('quizaccess_presencial_incident', [
             'quizid' => 'privacy:metadata:incident:quizid',
             'attemptid' => 'privacy:metadata:incident:attemptid',
@@ -157,6 +167,17 @@ class provider implements
                FROM {context} ctx
                JOIN {course_modules} cm ON cm.id = ctx.instanceid
                JOIN {modules} m ON m.id = cm.module AND m.name = :modname
+               JOIN {quizaccess_presencial_preauth} p ON p.quizid = cm.instance
+              WHERE ctx.contextlevel = :contextlevel
+                AND (p.userid = :student OR p.createdby = :creator OR p.revokedby = :revoker)",
+            ['contextlevel' => CONTEXT_MODULE, 'modname' => 'quiz',
+                'student' => $userid, 'creator' => $userid, 'revoker' => $userid],
+        );
+        $contextlist->add_from_sql(
+            "SELECT ctx.id
+               FROM {context} ctx
+               JOIN {course_modules} cm ON cm.id = ctx.instanceid
+               JOIN {modules} m ON m.id = cm.module AND m.name = :modname
                JOIN {quizaccess_presencial_incident} inc ON inc.quizid = cm.instance
               WHERE ctx.contextlevel = :contextlevel
                 AND (inc.userid = :userid OR inc.createdby = :userid2)",
@@ -201,6 +222,13 @@ class provider implements
             'SELECT userid FROM {quizaccess_presencial_req} WHERE quizid = :quizid',
             ['quizid' => $quizid],
         );
+        foreach (['userid', 'createdby', 'revokedby'] as $field) {
+            $userlist->add_from_sql(
+                $field,
+                "SELECT {$field} FROM {quizaccess_presencial_preauth} WHERE quizid = :quizid AND {$field} > 0",
+                ['quizid' => $quizid]
+            );
+        }
         $userlist->add_from_sql(
             'userid',
             'SELECT userid FROM {quizaccess_presencial_incident} WHERE quizid = :quizid',
@@ -262,6 +290,29 @@ class provider implements
                 $records->close();
             }
 
+            $grants = $DB->get_records_select(
+                'quizaccess_presencial_preauth',
+                'quizid = :quizid AND (userid = :student OR createdby = :creator OR revokedby = :revoker)',
+                ['quizid' => $quizid, 'student' => $userid, 'creator' => $userid, 'revoker' => $userid],
+                'id ASC'
+            );
+            $index = 0;
+            foreach ($grants as $grant) {
+                writer::with_context($context)->export_data([
+                    get_string('pluginname', 'quizaccess_presencial'),
+                    get_string('privacy:exportpath:preauthorization', 'quizaccess_presencial'), ++$index,
+                ], (object) [
+                    'id' => (int) $grant->id,
+                    'quizid' => (int) $grant->quizid,
+                    'userid' => (int) $grant->userid,
+                    'createdby' => (int) $grant->createdby,
+                    'revokedby' => (int) $grant->revokedby,
+                    'timecreated' => transform::datetime($grant->timecreated),
+                    'timemodified' => transform::datetime($grant->timemodified),
+                    'timerevoked' => $grant->timerevoked ? transform::datetime($grant->timerevoked) : null,
+                ]);
+            }
+
             $record = $DB->get_record('quizaccess_presencial_invite', [
                 'quizid' => $quizid, 'createdby' => $userid,
             ], 'state,generation,timecreated,timemodified,timeexpires');
@@ -294,6 +345,8 @@ class provider implements
                         ],
                         (object) [
                             'quizid' => (int) $request->quizid,
+                            'preauthorizationid' => isset($request->preauthorizationid) ? (int) $request->preauthorizationid : null,
+                            'origin' => empty($request->preauthorizationid) ? 'inperson' : 'preauthorization',
                             'attemptnumber' => (int) $request->attemptnumber,
                             'active' => transform::yesno(!empty($request->active)),
                             'state' => $request->state,
@@ -359,6 +412,7 @@ class provider implements
             $DB->delete_records('quizaccess_presencial_incident', ['quizid' => $quizid]);
             $DB->delete_records('quizaccess_presencial_delegation', ['quizid' => $quizid]);
             $DB->delete_records('quizaccess_presencial_req', ['quizid' => $quizid]);
+            $DB->delete_records('quizaccess_presencial_preauth', ['quizid' => $quizid]);
             invitation::erase_user_data($context->instanceid);
         });
     }
@@ -398,6 +452,7 @@ class provider implements
                     'quizid = :quizid AND createdby = :userid',
                     ['quizid' => $quizid, 'userid' => $userid],
                 );
+                self::erase_preauthorizations($quizid, [$userid]);
                 invitation::erase_user_data($context->instanceid, [$userid]);
             });
         }
@@ -451,8 +506,32 @@ class provider implements
                 "quizid = :quizid AND createdby {$insql}",
                 $params,
             );
+            self::erase_preauthorizations($quizid, $userids);
             invitation::erase_user_data($context->instanceid, $userids);
         });
+    }
+
+    /**
+     * Delete student grants and anonymize the selected managers' actions.
+     *
+     * @param int $quizid Quiz id, already locked.
+     * @param int[] $userids Approved users.
+     */
+    private static function erase_preauthorizations(int $quizid, array $userids): void {
+        global $DB;
+
+        [$insql, $params] = $DB->get_in_or_equal($userids, SQL_PARAMS_NAMED, 'preauthuser');
+        $params['quizid'] = $quizid;
+        $DB->delete_records_select('quizaccess_presencial_preauth', "quizid = :quizid AND userid {$insql}", $params);
+        foreach (['createdby', 'revokedby'] as $field) {
+            $DB->set_field_select(
+                'quizaccess_presencial_preauth',
+                $field,
+                0,
+                "quizid = :quizid AND {$field} {$insql}",
+                $params
+            );
+        }
     }
 
     /**
