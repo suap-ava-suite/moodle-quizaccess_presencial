@@ -46,8 +46,7 @@ final class preauthorization_test extends \advanced_testcase {
     public function test_qr_isolation_after_pending_request_conversion(): void {
         $this->resetAfterTest();
         [$quiz, $student, $teacher] = $this->create_quiz();
-        $applicator = self::getDataGenerator()->create_user();
-        delegation_manager::include_users($quiz->id, [$applicator->id], $teacher->id);
+        $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
         $service = new release_request_service();
         $this->setUser($student);
         $pending = $service->ensure_pending($quiz->id, $student->id, 1);
@@ -81,8 +80,7 @@ final class preauthorization_test extends \advanced_testcase {
     public function test_decision_isolation(): void {
         $this->resetAfterTest();
         [$quiz, $student, $teacher] = $this->create_quiz();
-        $applicator = self::getDataGenerator()->create_user();
-        delegation_manager::include_users($quiz->id, [$applicator->id], $teacher->id);
+        $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
         preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
         $service = new release_request_service();
         $request = $service->ensure_pending($quiz->id, $student->id, 1);
@@ -114,8 +112,7 @@ final class preauthorization_test extends \advanced_testcase {
         global $DB;
         $this->resetAfterTest();
         [$quiz, $student, $teacher] = $this->create_quiz();
-        $applicator = self::getDataGenerator()->create_user();
-        delegation_manager::include_users($quiz->id, [$applicator->id], $teacher->id);
+        $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
         preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
         $now = time();
         $DB->set_field('quiz', 'timeclose', $now + 60, ['id' => $quiz->id]);
@@ -503,6 +500,19 @@ final class preauthorization_test extends \advanced_testcase {
         preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
         quiz_delete_instance($quiz->id);
         $this->assertNull(preauthorization_manager::find_for_student($quiz->id, $student->id));
+    }
+
+    /**
+     * Delegate the quiz to a user without course enrolment.
+     *
+     * @param int $quizid Quiz receiving the delegation.
+     * @param int $teacherid Manager granting the delegation.
+     * @return \stdClass Delegated user.
+     */
+    private function create_delegated_applicator(int $quizid, int $teacherid): \stdClass {
+        $applicator = self::getDataGenerator()->create_user();
+        delegation_manager::include_users($quizid, [$applicator->id], $teacherid);
+        return $applicator;
     }
 
     /**
