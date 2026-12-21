@@ -25,6 +25,8 @@ defined('MOODLE_INTERNAL') || die();
 global $CFG;
 require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
 
+#[\PHPUnit\Framework\Attributes\CoversClass(preauthorization_manager::class)]
+#[\PHPUnit\Framework\Attributes\CoversClass(release_request_service::class)]
 /**
  * Individual preauthorization through public application boundaries.
  *
@@ -34,8 +36,6 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
  * @covers \quizaccess_presencial\local\preauthorization_manager
  * @covers \quizaccess_presencial\local\release_request_service
  */
-#[\PHPUnit\Framework\Attributes\CoversClass(preauthorization_manager::class)]
-#[\PHPUnit\Framework\Attributes\CoversClass(release_request_service::class)]
 final class preauthorization_test extends \advanced_testcase {
     /**
      * Granting twice is idempotent; granting after revocation preserves the previous grant.
