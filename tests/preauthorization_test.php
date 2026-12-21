@@ -87,11 +87,13 @@ final class preauthorization_test extends \advanced_testcase {
         $sink = $this->redirectEvents();
         foreach ([$applicator, $teacher] as $actor) {
             $this->setUser($actor);
-            foreach ([
-                fn() => $service->authorize($request->id),
-                fn() => $service->reject($request->id, 'Rejected'),
-                fn() => external\authorize_request::execute($request->id),
-            ] as $decide) {
+            foreach (
+                [
+                    fn() => $service->authorize($request->id),
+                    fn() => $service->reject($request->id, 'Rejected'),
+                    fn() => external\authorize_request::execute($request->id),
+                ] as $decide
+            ) {
                 try {
                     $decide();
                     $this->fail('Expected a non-revisable request.');

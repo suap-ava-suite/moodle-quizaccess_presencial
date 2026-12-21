@@ -302,6 +302,8 @@ class behat_quizaccess_presencial extends behat_base {
     }
 
     /**
+     * Verify that direct access to the preauthorized students page is denied.
+     *
      * @When I try to open the preauthorized students page for :quizidnumber without permission
      * @param string $quizidnumber Quiz activity idnumber.
      */
