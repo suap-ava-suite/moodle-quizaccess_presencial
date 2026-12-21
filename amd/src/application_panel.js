@@ -109,6 +109,37 @@ const el = (tag, className = '', text = '') => {
 };
 
 /**
+ * Parse a JSON object string safely, falling back to an empty object.
+ *
+ * @param {string|undefined} raw Raw JSON string.
+ * @return {Object} Parsed object or empty object.
+ */
+const parseJsonObject = (raw) => {
+    try {
+        return JSON.parse(raw || '{}');
+    } catch (ignored) {
+        return {};
+    }
+};
+
+/**
+ * Normalize a panel snapshot payload into a complete state object.
+ *
+ * @param {Object} payload Initial or polled panel snapshot.
+ * @param {number} fallbackNow Fallback server timestamp.
+ * @return {Object} Normalized state object.
+ */
+const createPanelState = (payload, fallbackNow) => ({
+    now: Number(payload.now || fallbackNow || Math.floor(Date.now() / 1000)),
+    requestedtotal: Number(payload.requestedtotal || 0),
+    requested: Array.isArray(payload.requested) ? payload.requested : [],
+    authorized: Array.isArray(payload.authorized) ? payload.authorized : [],
+    rejected: Array.isArray(payload.rejected) ? payload.rejected : [],
+    inprogress: Array.isArray(payload.inprogress) ? payload.inprogress : [],
+    completed: Array.isArray(payload.completed) ? payload.completed : [],
+});
+
+/**
  * Initialise the interactive four-column Application panel, polling, and incident modal.
  *
  * @param {number} cmid Quiz course-module id.
@@ -119,19 +150,9 @@ export const init = (cmid) => {
         return;
     }
 
-    let initialState = {};
-    let strings = {};
-    try {
-        initialState = JSON.parse(root.dataset.initialState || '{}');
-    } catch (ignored) {
-        initialState = {};
-    }
+    const initialState = parseJsonObject(root.dataset.initialState);
     root.removeAttribute('data-initial-state');
-    try {
-        strings = JSON.parse(root.dataset.strings || '{}');
-    } catch (ignored) {
-        strings = {};
-    }
+    const strings = parseJsonObject(root.dataset.strings);
 
     const actionUrl = root.dataset.actionurl || '';
     const sesskey = root.dataset.sesskey || '';
@@ -186,15 +207,7 @@ export const init = (cmid) => {
     const cancelConfirmButton = root.querySelector('[data-action="cancel-finish-confirm"]');
     const closeModalButtons = Array.from(root.querySelectorAll('[data-action="close-incident-modal"]'));
 
-    let state = {
-        now: Number(initialState.now || root.dataset.serverNow || Math.floor(Date.now() / 1000)),
-        requestedtotal: Number(initialState.requestedtotal || 0),
-        requested: Array.isArray(initialState.requested) ? initialState.requested : [],
-        authorized: Array.isArray(initialState.authorized) ? initialState.authorized : [],
-        rejected: Array.isArray(initialState.rejected) ? initialState.rejected : [],
-        inprogress: Array.isArray(initialState.inprogress) ? initialState.inprogress : [],
-        completed: Array.isArray(initialState.completed) ? initialState.completed : [],
-    };
+    let state = createPanelState(initialState, Number(root.dataset.serverNow));
     let serverOffsetSeconds = state.now - Math.floor(Date.now() / 1000);
     let activeFilter = 'all';
     let currentWarningKey = '';
@@ -946,11 +959,11 @@ export const init = (cmid) => {
         }], true, true, false, RECORD_INCIDENT_TIMEOUT_MS)[0].then((result) => {
             const alertClass = result.alreadyfinished ? 'alert-warning' : 'alert-success';
             showFeedback(result.message || '', alertClass);
-            return pollNow().then(() => {
-                setModalBusy(false);
-                closeModal();
-                return result;
-            });
+            return pollNow();
+        }).then((pollResult) => {
+            setModalBusy(false);
+            closeModal();
+            return pollResult;
         }).catch((error) => {
             const errorCode = error && error.errorcode ? String(error.errorcode) : '';
             if (errorCode && ACCESS_ERROR_CODES.includes(errorCode)) {

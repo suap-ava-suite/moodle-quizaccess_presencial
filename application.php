@@ -148,7 +148,10 @@ if (!$application['canoperate']) {
         return core_text::strtolower(implode(' ', $parts));
     };
 
-    $formatrequestcard = static function (array $item, bool $hideauthorize) use (
+    $formatrequestcard = static function (
+        array $item,
+        bool $hideauthorize
+    ) use (
         $url,
         $cmid,
         $submittedid,
