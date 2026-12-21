@@ -154,3 +154,16 @@ Feature: Preauthorize individual students to start quiz attempts
     And I am on the "quiz1" "Activity" page logged in as "student1"
     Then I should not see "Preauthorized students"
     When I try to open the preauthorized students page for "quiz1" without permission
+
+  @javascript
+  Scenario: The open waiting page hides the QR code when another tab applies preauthorization
+    Given I am on the "Quiz 1" "mod_quiz > View" page logged in as "student1"
+    When I press "Attempt quiz"
+    And I remember the authorization QR URL
+    And applicator "teacher1" authorizes the request for "Quiz 1" for "student1"
+    And I wait for the release request poll "authorized"
+    Then I should see "Present this QR code to the teacher or applicator."
+    When teacher "teacher1" preauthorizes "student1" who requests "Quiz 1" again in another tab
+    Then the waiting page should remain stable across the next status poll
+    And I should see "Your request was authorized"
+    And I should not see "Present this QR code to the teacher or applicator."

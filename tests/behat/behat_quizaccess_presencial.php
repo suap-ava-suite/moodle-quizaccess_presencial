@@ -900,6 +900,31 @@ class behat_quizaccess_presencial extends behat_base {
     }
 
     /**
+     * Simulate a second tab requesting the same attempt after a teacher grants preauthorization.
+     *
+     * @When teacher :teacher preauthorizes :student who requests :quizname again in another tab
+     * @param string $teacher Teacher username.
+     * @param string $student Student username.
+     * @param string $quizname Quiz name.
+     */
+    public function request_again_after_preauthorization(string $teacher, string $student, string $quizname): void {
+        global $DB, $USER;
+        $quizid = $DB->get_field('quiz', 'id', ['name' => $quizname], MUST_EXIST);
+        $manager = $DB->get_record('user', ['username' => $teacher], '*', MUST_EXIST);
+        $user = $DB->get_record('user', ['username' => $student], '*', MUST_EXIST);
+        $previoususer = $USER;
+        try {
+            \core\session\manager::set_user($manager);
+            \quizaccess_presencial\local\preauthorization_manager::grant_users($quizid, [$user->id], $manager->id);
+            \core\session\manager::set_user($user);
+            $service = new \quizaccess_presencial\local\release_request_service();
+            $service->ensure_pending($quizid, $user->id, $service->next_attempt_number($quizid, $user->id));
+        } finally {
+            \core\session\manager::set_user($previoususer);
+        }
+    }
+
+    /**
      * An authenticated applicator changes a decision while the student's browser waits.
      *
      * @When applicator :operator rejects the request for :quizname for :username with :reason

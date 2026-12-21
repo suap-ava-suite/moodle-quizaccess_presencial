@@ -115,6 +115,7 @@ final class preauthorization_test extends \advanced_testcase {
         $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
         preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
         $now = time();
+        $clock = $this->mock_clock_with_frozen($now);
         $DB->set_field('quiz', 'timeclose', $now + 60, ['id' => $quiz->id]);
         self::getDataGenerator()->get_plugin_generator('mod_quiz')->create_override([
             'quiz' => $quiz->id, 'userid' => $student->id, 'timeclose' => $now + 600,
@@ -127,7 +128,7 @@ final class preauthorization_test extends \advanced_testcase {
             $this->assertSame(0, operational_queue::get_page($quiz->cmid)['total']);
         }
         $this->assertSame(0, applications::get_page()['items'][0]['pendingcount']);
-        $this->mock_clock_with_frozen($now + 61);
+        $clock->bump(61);
         $this->assertTrue($service->is_authorized($quiz->id, $student->id, 1));
         $this->assertSame(0, applications::get_page()['total']);
         $this->assertFalse(applications::has_delegations());
