@@ -21,6 +21,9 @@ use quizaccess_presencial\event\configuration_updated;
 use quizaccess_presencial\local\delegation_manager;
 use quizaccess_presencial\local\invitation;
 use quizaccess_presencial\local\quiz_lock;
+use quizaccess_presencial\local\attempt_start_controller;
+use quizaccess_presencial\local\preauthorization_manager;
+use quizaccess_presencial\local\release_request;
 use quizaccess_presencial\local\release_request_service;
 
 /**
@@ -88,6 +91,12 @@ class quizaccess_presencial extends access_rule_base {
         if (defined('WS_SERVER') && WS_SERVER) {
             throw new \moodle_exception('requestpending', 'quizaccess_presencial', $this->quizobj->view_url());
         }
+        if ($request->preauthorizationid && $request->state === release_request::STATE_AUTHORIZED) {
+            $attempt = $service->start_authorized_attempt($request->id);
+            if ($attempt) {
+                redirect($this->quizobj->attempt_url($attempt->id));
+            }
+        }
         redirect(new \moodle_url('/mod/quiz/accessrule/presencial/wait.php', ['requestid' => $request->id]));
     }
 
@@ -97,10 +106,11 @@ class quizaccess_presencial extends access_rule_base {
      * @return string Student-facing explanation.
      */
     public function description(): string {
-        global $PAGE;
+        global $PAGE, $USER;
         if ($this->quizobj->is_preview_user()) {
             return '';
         }
+        $preauthorized = (bool) preauthorization_manager::find_for_student((int) $this->quiz->id, (int) $USER->id);
         $script = $_SERVER['SCRIPT_NAME'] ?? '';
         if (substr($script, -strlen('/mod/quiz/view.php')) === '/mod/quiz/view.php') {
             if (!isguestuser()) {
@@ -110,9 +120,14 @@ class quizaccess_presencial extends access_rule_base {
                     [(new \moodle_url('/mod/quiz/accessrule/presencial/request.php', [
                         'cmid' => $this->quizobj->get_cmid(),
                         'sesskey' => sesskey(),
-                    ]))->out(false)],
+                    ]))->out(false),
+                        $preauthorized,
+                    ],
                 );
             }
+        }
+        if ($preauthorized) {
+            return get_string('preauthorizeddescription', 'quizaccess_presencial');
         }
         return get_string('requestdescription', 'quizaccess_presencial');
     }
@@ -132,6 +147,34 @@ class quizaccess_presencial extends access_rule_base {
         global $PAGE;
         if ($attemptid || $this->quizobj->is_preview_user()) {
             return;
+        }
+        // Core reaches this callback after login, sesskey and native access validation,
+        // but before processing Cancel. Use our shared continuation so cancelling native
+        // preflight also returns a preauthorized student to their authorized request.
+        $script = $_SERVER['SCRIPT_NAME'] ?? '';
+        if (
+            empty($GLOBALS['QUIZACCESS_PRESENCIAL_REQUEST_FLOW']) &&
+                !(defined('WS_SERVER') && WS_SERVER) &&
+                ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' &&
+                str_ends_with($script, '/mod/quiz/startattempt.php')
+        ) {
+            global $USER;
+            $quizid = (int) $this->quiz->id;
+            if (preauthorization_manager::find_for_student($quizid, (int) $USER->id)) {
+                $service = new release_request_service();
+                $request = $service->ensure_pending(
+                    $quizid,
+                    (int) $USER->id,
+                    $service->next_attempt_number($quizid, (int) $USER->id)
+                );
+                if (
+                    $request->preauthorizationid &&
+                        $request->state === release_request::STATE_AUTHORIZED
+                ) {
+                    attempt_start_controller::run($request->id);
+                    exit;
+                }
+            }
         }
         // Secure-window and native-preflight flows stay inside Moodle's route. Auto-submit
         // only when all native preflight fields are already valid/empty.
@@ -239,6 +282,7 @@ class quizaccess_presencial extends access_rule_base {
             $DB->delete_records('quizaccess_presencial_invite', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_delegation', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_req', ['quizid' => $quiz->id]);
+            $DB->delete_records('quizaccess_presencial_preauth', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial', ['quizid' => $quiz->id]);
         });
     }

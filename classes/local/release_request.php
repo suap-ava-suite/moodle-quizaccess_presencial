@@ -70,6 +70,8 @@ final class release_request {
     public int $quizid;
     /** @var int */
     public int $userid;
+    /** @var int|null Grant that authorized this request, or null for in-person decisions. */
+    public ?int $preauthorizationid;
     /** @var int */
     public int $attemptnumber;
     /** @var string */
@@ -87,6 +89,7 @@ final class release_request {
      * @param \stdClass $record Persisted row.
      */
     public function __construct(\stdClass $record) {
+        $this->preauthorizationid = isset($record->preauthorizationid) ? (int) $record->preauthorizationid : null;
         $this->id = (int) $record->id;
         $this->quizid = (int) $record->quizid;
         $this->userid = (int) $record->userid;

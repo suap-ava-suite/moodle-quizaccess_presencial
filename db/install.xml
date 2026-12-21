@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/quiz/accessrule/presencial/db" VERSION="20261204" COMMENT="XMLDB file for quizaccess_presencial"
+<XMLDB PATH="mod/quiz/accessrule/presencial/db" VERSION="20261217" COMMENT="XMLDB file for quizaccess_presencial"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
     xsi:noNamespaceSchemaLocation="../../../../../lib/xmldb/xmldb.xsd"
 >
@@ -67,6 +67,7 @@
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
         <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="preauthorizationid" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="attemptnumber" TYPE="int" LENGTH="6" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="state" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="pending" SEQUENCE="false"/>
         <FIELD NAME="active" TYPE="int" LENGTH="1" NOTNULL="false" SEQUENCE="false"/>
@@ -81,12 +82,35 @@
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
         <KEY NAME="quizid" TYPE="foreign" FIELDS="quizid" REFTABLE="quiz" REFFIELDS="id"/>
         <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+        <KEY NAME="preauthorizationid" TYPE="foreign" FIELDS="preauthorizationid" REFTABLE="quizaccess_presencial_preauth" REFFIELDS="id"/>
       </KEYS>
       <INDEXES>
         <INDEX NAME="identityactive_uix" UNIQUE="true" FIELDS="quizid, userid, attemptnumber, active"/>
         <INDEX NAME="stateexpiresat_ix" UNIQUE="false" FIELDS="state, expiresat"/>
         <INDEX NAME="quizstateexpiry_ix" UNIQUE="false" FIELDS="quizid, state, expiresat"/>
         <INDEX NAME="useridquiz" UNIQUE="false" FIELDS="userid, quizid"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="quizaccess_presencial_preauth" COMMENT="Individual student preauthorizations granted by quiz managers.">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="userid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="createdby" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timerevoked" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="revokedby" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="quizid" TYPE="foreign" FIELDS="quizid" REFTABLE="quiz" REFFIELDS="id"/>
+        <KEY NAME="userid" TYPE="foreign" FIELDS="userid" REFTABLE="user" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="quizuserid" UNIQUE="false" FIELDS="quizid, userid"/>
+        <INDEX NAME="createdbyquiz" UNIQUE="false" FIELDS="createdby, quizid"/>
+        <INDEX NAME="revokedbyquiz" UNIQUE="false" FIELDS="revokedby, quizid"/>
       </INDEXES>
     </TABLE>
   </TABLES>

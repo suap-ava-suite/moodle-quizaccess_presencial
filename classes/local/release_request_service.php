@@ -123,7 +123,36 @@ final class release_request_service {
             $DB->set_field('quizaccess_presencial_req', 'active', null, ['id' => $active->id]);
             $active = null;
         }
+        $grant = quiz_availability::is_active($configuration, $now)
+            ? preauthorization_manager::find_for_student($quizid, $userid) : null;
+        $validity = (int) get_config('quizaccess_presencial', $grant ? 'authorisationvalidity' : 'requestvalidity');
+        if ($validity < 1) {
+            $validity = $grant ? 5 : 15;
+        }
+        // A fresh student click must use the current grant, even if an earlier click
+        // already created a pending request or an unused authorization.
+        if (
+            $active && !empty($active->preauthorizationid) && $active->state !== release_request::STATE_STARTING &&
+                (!$grant || (int) $grant->id !== (int) $active->preauthorizationid)
+        ) {
+            $this->transition($active, release_request::STATE_EXPIRED, $now);
+            $expiredid = (int) $active->id;
+            $active = null;
+        }
         if ($active) {
+            if (
+                $grant && empty($active->preauthorizationid) &&
+                    in_array($active->state, [release_request::STATE_PENDING, release_request::STATE_AUTHORIZED], true)
+            ) {
+                $active->preauthorizationid = $grant->id;
+                $active->rejectionreason = '';
+                $active->expiresat = quiz_availability::limit_deadline(
+                    $now + $validity * MINSECS,
+                    (int) $configuration->timeclose,
+                );
+                $this->transition($active, release_request::STATE_AUTHORIZED, $now);
+                $this->trigger_for_request(request_authorized::class, (int) $active->id);
+            }
             if ($active->state !== release_request::STATE_STARTING) {
                 $this->limit_request_deadline($active, $configuration);
             }
@@ -131,15 +160,12 @@ final class release_request_service {
             return new release_request($active);
         }
 
-        $validity = (int) get_config('quizaccess_presencial', 'requestvalidity');
-        if ($validity < 1) {
-            $validity = 15;
-        }
         $id = $DB->insert_record('quizaccess_presencial_req', (object) [
             'quizid' => $quizid,
             'userid' => $userid,
             'attemptnumber' => $attemptnumber,
-            'state' => release_request::STATE_PENDING,
+            'state' => $grant ? release_request::STATE_AUTHORIZED : release_request::STATE_PENDING,
+            'preauthorizationid' => $grant ? $grant->id : null,
             'active' => 1,
             'timecreated' => $now,
             'expiresat' => quiz_availability::limit_deadline($now + $validity * MINSECS, (int) $configuration->timeclose),
@@ -150,6 +176,9 @@ final class release_request_service {
             $this->trigger_expired($expiredid);
         }
         $this->trigger_created($createdid);
+        if ($grant) {
+            $this->trigger_for_request(request_authorized::class, $createdid);
+        }
         $tx->allow_commit();
         return $this->get($createdid);
     }
@@ -801,11 +830,17 @@ final class release_request_service {
         global $DB;
         $request = $DB->get_record('quizaccess_presencial_req', ['id' => $id], '*', MUST_EXIST);
         $cm = get_coursemodule_from_instance('quiz', $request->quizid, 0, false, MUST_EXIST);
-        $other = ['attemptnumber' => (int) $request->attemptnumber];
+        $other = [
+            'attemptnumber' => (int) $request->attemptnumber,
+            'origin' => empty($request->preauthorizationid) ? 'inperson' : 'preauthorization',
+            'preauthorizationid' => isset($request->preauthorizationid) ? (int) $request->preauthorizationid : null,
+        ];
         if (in_array($eventclass, [request_authorized::class, request_rejected::class], true)) {
             // Preserve the confirmed decision in the log even when this operational row is revised later.
             $other['state'] = $request->state;
-            $other['rejectionreason'] = (string) ($request->rejectionreason ?? '');
+            if (empty($request->preauthorizationid)) {
+                $other['rejectionreason'] = (string) ($request->rejectionreason ?? '');
+            }
             $other['expiresat'] = (int) $request->expiresat;
         }
         $event = $eventclass::create([
