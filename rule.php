@@ -16,6 +16,7 @@
 
 use mod_quiz\local\access_rule_base;
 use mod_quiz\form\preflight_check_form;
+use mod_quiz\quiz_attempt;
 use mod_quiz\quiz_settings;
 use quizaccess_presencial\event\configuration_updated;
 use quizaccess_presencial\local\delegation_manager;
@@ -98,6 +99,35 @@ class quizaccess_presencial extends access_rule_base {
             }
         }
         redirect(new \moodle_url('/mod/quiz/accessrule/presencial/wait.php', ['requestid' => $request->id]));
+    }
+
+    /**
+     * Monitor the active attempt page so the student is redirected promptly if an operator finishes it.
+     *
+     * @param \moodle_page $page Attempt or summary page.
+     */
+    public function setup_attempt_page($page): void {
+        global $DB, $USER;
+
+        if ($this->quizobj->is_preview_user() || isguestuser()) {
+            return;
+        }
+        $attemptid = optional_param('attempt', 0, PARAM_INT);
+        if ($attemptid <= 0 && $page->has_set_url()) {
+            $attemptid = (int) $page->url->get_param('attempt');
+        }
+        if ($attemptid <= 0) {
+            return;
+        }
+        $state = $DB->get_field('quiz_attempts', 'state', [
+            'id' => $attemptid,
+            'quiz' => (int) $this->quiz->id,
+            'userid' => (int) $USER->id,
+            'preview' => 0,
+        ]);
+        if (in_array($state, [quiz_attempt::IN_PROGRESS, quiz_attempt::OVERDUE], true)) {
+            $page->requires->js_call_amd('quizaccess_presencial/attempt_monitor', 'init', [$attemptid]);
+        }
     }
 
     /**
@@ -279,6 +309,7 @@ class quizaccess_presencial extends access_rule_base {
     public static function delete_settings($quiz): void {
         global $DB;
         quiz_lock::execute($quiz->id, function () use ($quiz, $DB): void {
+            $DB->delete_records('quizaccess_presencial_incident', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_invite', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_delegation', ['quizid' => $quiz->id]);
             $DB->delete_records('quizaccess_presencial_req', ['quizid' => $quiz->id]);

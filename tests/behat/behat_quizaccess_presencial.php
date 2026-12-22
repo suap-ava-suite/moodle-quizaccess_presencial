@@ -283,12 +283,16 @@ class behat_quizaccess_presencial extends behat_base {
     protected function resolve_page_instance_url(string $type, string $identifier): moodle_url {
         global $DB;
 
-        if (strtolower($type) !== 'invitation') {
-            throw new coding_exception('Unknown invitation page type: ' . $type);
-        }
+        $normalized = strtolower($type);
         $quiz = $DB->get_record('quiz', ['name' => $identifier], '*', MUST_EXIST);
         $cm = get_coursemodule_from_instance('quiz', $quiz->id, $quiz->course, false, MUST_EXIST);
-        return new moodle_url('/mod/quiz/accessrule/presencial/manage.php', ['cmid' => $cm->id]);
+        if ($normalized === 'invitation') {
+            return new moodle_url('/mod/quiz/accessrule/presencial/manage.php', ['cmid' => $cm->id]);
+        }
+        if ($normalized === 'incidents') {
+            return new moodle_url('/mod/quiz/accessrule/presencial/incidents.php', ['cmid' => $cm->id]);
+        }
+        throw new coding_exception('Unknown page type: ' . $type);
     }
 
     /**
@@ -871,7 +875,10 @@ class behat_quizaccess_presencial extends behat_base {
      * @Then the operational identity should not link to student profiles
      */
     public function operational_identity_has_no_profile_links(): void {
-        $links = $this->getSession()->getPage()->findAll('css', '.presencial-queue a[href*="/user/"]');
+        $links = $this->getSession()->getPage()->findAll(
+            'css',
+            '.presencial-panel a[href*="/user/"], .presencial-queue a[href*="/user/"]',
+        );
         if ($links) {
             throw new ExpectationException('Operational identities must not link to profiles.', $this->getSession());
         }
@@ -994,11 +1001,11 @@ class behat_quizaccess_presencial extends behat_base {
         $decision = $reason === null ? 'authorize' : 'reject';
         $button = $form->filter('button[value="' . $decision . '"]');
         $client->submit($button->form($reason === null ? [] : ['reason' => $reason]));
-        $expected = get_string('queuestate' . ($reason === null ? 'authorized' : 'rejected'), 'quizaccess_presencial');
-        $row = $client->getCrawler()->filter('input[name="requestid"]')->reduce(
+        $columnselector = $reason === null ? '.presencial-column-authorized' : '.presencial-column-completed';
+        $card = $client->getCrawler()->filter($columnselector . ' input[name="requestid"]')->reduce(
             fn($node) => $node->attr('value') === $requestid,
-        )->closest('tr');
-        if ($row->count() !== 1 || !str_contains($row->text(), $expected)) {
+        )->closest('.presencial-request-card');
+        if ($card->count() !== 1) {
             throw new ExpectationException('The applicator session did not confirm the decision.', $student);
         }
     }
@@ -1210,5 +1217,56 @@ class behat_quizaccess_presencial extends behat_base {
             'downloadThroughput' => -1,
             'uploadThroughput' => -1,
         ]);
+    }
+
+    /**
+     * Open the incident modal from a student's attempt card inside the specified panel column.
+     *
+     * @When I open the incident modal for :studentname in the :column column
+     * @param string $studentname Student full name.
+     * @param string $column Column key: inprogress or completed.
+     */
+    public function open_incident_modal_for_student(string $studentname, string $column): void {
+        $cards = $this->getSession()->getPage()->findAll('css', '.presencial-column-' . $column . ' .presencial-attempt-card');
+        foreach ($cards as $card) {
+            if (str_contains($card->getText(), $studentname)) {
+                $button = $card->find('css', '[data-action="open-incident-modal"]');
+                if ($button) {
+                    $button->click();
+                    return;
+                }
+            }
+        }
+        throw new ExpectationException(
+            "Could not find incident button for {$studentname} in {$column} column.",
+            $this->getSession(),
+        );
+    }
+
+    /**
+     * Verify direct access to the Professor's incidents page is denied for users without mod/quiz:manage.
+     *
+     * @Then accessing the incidents page for :quizname should be denied
+     * @param string $quizname Quiz name.
+     */
+    public function accessing_incidents_page_should_be_denied(string $quizname): void {
+        global $DB;
+
+        $quiz = $DB->get_record('quiz', ['name' => $quizname], '*', MUST_EXIST);
+        $cm = get_coursemodule_from_instance('quiz', $quiz->id, 0, false, MUST_EXIST);
+        $url = new moodle_url('/mod/quiz/accessrule/presencial/incidents.php', ['cmid' => $cm->id]);
+        try {
+            $this->getSession()->visit($this->locate_path($url->out_as_local_url(false)));
+            $page = $this->getSession()->getPage();
+            $error = $page->find('css', '[data-rel="fatalerror"]');
+            $path = parse_url($this->getSession()->getCurrentUrl(), PHP_URL_PATH);
+            $enrolblocked = str_ends_with((string) $path, '/enrol/index.php');
+            $denied = $error && str_contains($error->getText(), 'Sorry, but you do not currently have permissions');
+            if (!$enrolblocked && !$denied) {
+                throw new ExpectationException('Incidents page did not deny unauthorized access.', $this->getSession());
+            }
+        } finally {
+            $this->getSession()->visit($this->locate_path('/'));
+        }
     }
 }

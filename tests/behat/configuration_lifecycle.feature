@@ -35,14 +35,14 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     Given application account "applicator1" is delegated to the quizzes in course "C1"
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     When the in-person release rule for "Quiz 1" becomes "disabled"
     Then accessing the application panel for "Quiz 1" should be denied
     And I should not see "My applications"
     When the in-person release rule for "Quiz 1" becomes "enabled"
     And I reload the page
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     Then I should see "There are no actionable requests."
 
   Scenario: Adiar o período preserva a equipe e apresenta a aplicação futura
@@ -51,7 +51,7 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     When the in-person release rule for "Quiz 1" becomes "future"
     And I follow "My applications" in the user menu
     Then I should see "Future" in the ".presencial-applications" "css_element"
-    When I follow "Open application"
+    When I follow "Open panel"
     Then I should see "The quiz availability period has not started"
 
   @javascript @delegation_reopening
@@ -59,7 +59,7 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     Given application account "applicator1" is delegated to the quizzes in course "C1"
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     When the in-person release rule for "Quiz 1" becomes "ended"
     Then accessing the application panel for "Quiz 1" should be denied
     And I should not see "My applications"
@@ -71,10 +71,10 @@ Feature: Aplicar alterações da configuração aos estados vigentes
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
-    Then I should see "Student One" in the ".presencial-queue" "css_element"
-    When I click on "Authorize" "button" in the "Student One" "table_row"
-    Then I should see "Authorized" in the "Student One" "table_row"
+    And I follow "Open panel"
+    Then I should see "Student One" in the ".presencial-column-requested" "css_element"
+    When I click on "Authorize" "button" in the ".presencial-column-requested .presencial-request-card" "css_element"
+    Then I should see "Student One" in the ".presencial-column-authorized" "css_element"
     And academic access to "Quiz 1" should still require enrolment
 
   @javascript

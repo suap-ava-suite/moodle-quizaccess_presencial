@@ -37,7 +37,7 @@ Feature: Find and open standalone applications
     And I should see "Current" in the ".presencial-applications" "css_element"
     And I should see "Pending requests"
     And I should see "0" in the ".presencial-applications tbody tr td:nth-child(6)" "css_element"
-    When I follow "Open application"
+    When I follow "Open panel"
     Then I should see "Application panel" in the "h1" "css_element"
     And I should see "Application panel" in the ".breadcrumb .breadcrumb-item:last-child" "css_element"
     And I should see "Quiz 1"
@@ -61,7 +61,7 @@ Feature: Find and open standalone applications
   Scenario: Revocation denies a known application URL in the existing session
     Given I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     When the application delegation of "applicator1" for "Quiz 1" is revoked
     Then accessing the application panel for "Quiz 1" should be denied
     And I should not see "My applications"
@@ -74,7 +74,7 @@ Feature: Find and open standalone applications
   Scenario: Account suspension denies the application in the existing session
     Given I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I follow "Open application"
+    And I follow "Open panel"
     When the application account "applicator1" is suspended
     Then accessing the application panel for "Quiz 1" should be denied
     And I should not see "My applications"
@@ -87,7 +87,7 @@ Feature: Find and open standalone applications
     And I should see "There are no actionable requests."
 
   @javascript @presencial_keyboard
-  Scenario: An applicator opens and refreshes the panel using only the keyboard
+  Scenario: An applicator opens the panel and returns using only the keyboard
     Given I log in as "applicator1"
     When I reach "#user-menu-toggle" "css_element" using only the keyboard
     Then the focused element is "#user-menu-toggle" "css_element"
@@ -98,18 +98,13 @@ Feature: Find and open standalone applications
     When I press the enter key
     Then I should see "My applications" in the "h1" "css_element"
     And "//*[@id='region-main']//h2[contains(., 'My applications')]" "xpath_element" should not exist
-    When I reach "Open application" "link" using only the keyboard
-    Then the focused element is "Open application" "link"
+    When I reach "Open panel" "link" using only the keyboard
+    Then the focused element is "Open panel" "link"
     When I press the enter key
     Then I should see "Application panel" in the "h1" "css_element"
     And I should see "Quiz 1"
-    When I reach "Refresh" "link" using only the keyboard
-    Then the focused element is "Refresh" "link"
-    When I press the enter key
-    Then I should see "Application panel" in the "h1" "css_element"
-    When I reach "Refresh" "link" using only the keyboard
-    And I press the tab key
-    Then the focused element is "My applications" "link" in the "#region-main" "css_element"
+    When I reach ".breadcrumb a[href*='applications.php']" "css_element" using only the keyboard
+    Then the focused element is ".breadcrumb a[href*='applications.php']" "css_element"
     When I press the enter key
     Then I should see "My applications" in the "h1" "css_element"
     And "//*[@id='region-main']//h2[contains(., 'My applications')]" "xpath_element" should not exist
@@ -156,8 +151,8 @@ Feature: Find and open standalone applications
     Then I should see "Quiz 1" in the ".presencial-applications" "css_element"
     When I reach "Page 2" "link" using only the keyboard
     And I press the enter key
-    And I reach "Open application" "link" using only the keyboard
-    Then the focused element is "Open application" "link"
+    And I reach "Open panel" "link" using only the keyboard
+    Then the focused element is "Open panel" "link"
     When I press the enter key
     Then I should see "Application panel" in the "h1" "css_element"
     And I should see "Keyboard quiz 20"

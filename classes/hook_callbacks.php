@@ -86,6 +86,19 @@ final class hook_callbacks {
             $preauthnode->make_active();
         }
 
+        $incidentsurl = new \moodle_url('/mod/quiz/accessrule/presencial/incidents.php', ['cmid' => $page->cm->id]);
+        $incidentsnode = $settings->add(
+            get_string('incidentspage', 'quizaccess_presencial'),
+            $incidentsurl,
+            \navigation_node::TYPE_SETTING,
+            null,
+            'quizaccess_presencial_incidents',
+        );
+        $incidentsnode->set_force_into_more_menu(true);
+        if ($page->url->compare($incidentsurl, URL_MATCH_BASE)) {
+            $incidentsnode->make_active();
+        }
+
         try {
             \quizaccess_presencial\local\applications::get_application((int) $page->cm->id);
         } catch (\moodle_exception $exception) {
