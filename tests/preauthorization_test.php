@@ -66,6 +66,226 @@ final class preauthorization_test extends \advanced_testcase {
     }
 
     /**
+     * A grant releases the existing wait on the next status poll, without a new student click.
+     */
+    public function test_grant_authorizes_pending_request_immediately(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $service = new release_request_service();
+        $pending = $service->ensure_pending($quiz->id, $student->id, 1);
+        $clock->bump(60);
+        $sink = $this->redirectEvents();
+        $grant = preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id];
+        $this->setUser($student);
+        $status = \quizaccess_presencial\external\read_request_status::execute($pending->id);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $status['state']);
+        $this->assertSame(1_800_000_360, $status['expiresat']);
+        $this->assertEquals($grant->id, $service->get($pending->id)->preauthorizationid);
+        $events = array_values(array_filter($sink->get_events(), static fn($event) =>
+            $event instanceof \quizaccess_presencial\event\request_authorized));
+        $this->assertCount(1, $events);
+        $this->assertEquals($pending->id, $events[0]->objectid);
+        $this->assertSame('preauthorization', $events[0]->other['origin']);
+        $this->assertEquals($grant->id, $events[0]->other['preauthorizationid']);
+        $this->assertNotNull($service->start_authorized_attempt($pending->id));
+    }
+
+    /**
+     * A rejected request keeps its decision until the student explicitly requests again.
+     */
+    public function test_grant_preserves_rejection_until_next_click(): void {
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $service->reject($request->id, 'Identity not confirmed');
+        $grant = preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id];
+        $status = $service->read_status($request->id, $student->id);
+        $this->assertSame(release_request::STATE_REJECTED, $status->state);
+        $this->assertSame('Identity not confirmed', $status->rejectionreason);
+        $this->assertNull($status->preauthorizationid);
+        $this->setUser($student);
+        $next = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->assertNotSame($request->id, $next->id);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $next->state);
+        $this->assertEquals($grant->id, $next->preauthorizationid);
+    }
+
+    /**
+     * Revocation retires only unused authorizations from that grant, exactly once.
+     */
+    public function test_revoke_expires_unused_authorization_immediately(): void {
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $other = self::getDataGenerator()->create_and_enrol((object) ['id' => $quiz->course], 'student');
+        $grants = preauthorization_manager::grant_users($quiz->id, [$student->id, $other->id], $teacher->id);
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $unrelated = $service->ensure_pending($quiz->id, $other->id, 1);
+        $sink = $this->redirectEvents();
+        preauthorization_manager::revoke($quiz->id, $grants[$student->id]->id, $teacher->id);
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
+        $this->assertFalse(preauthorization_manager::revoke($quiz->id, $grants[$student->id]->id, $teacher->id));
+        $this->assertSame(release_request::STATE_AUTHORIZED, $service->get($unrelated->id)->state);
+        $this->setUser($student);
+        $this->assertNull($service->start_authorized_attempt($request->id));
+        $this->assertFalse($service->begin_authorized_attempt($quiz->id, $student->id, 1));
+        $events = array_values(array_filter($sink->get_events(), static fn($event) =>
+            $event instanceof \quizaccess_presencial\event\request_expired));
+        $this->assertCount(1, $events);
+        $this->assertEquals($request->id, $events[0]->objectid);
+        $this->assertSame('preauthorization', $events[0]->other['origin']);
+        $this->assertEquals($grants[$student->id]->id, $events[0]->other['preauthorizationid']);
+    }
+
+    /**
+     * Revocation preserves a claimed start and an already created attempt.
+     */
+    public function test_revoke_preserves_claimed_start_and_resumption(): void {
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $grant = preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id];
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->setUser($student);
+        $this->assertTrue($service->begin_authorized_attempt($quiz->id, $student->id, 1));
+        try {
+            preauthorization_manager::revoke($quiz->id, $grant->id, $teacher->id);
+            $this->assertSame(release_request::STATE_STARTING, $service->get($request->id)->state);
+            $quizobj = \mod_quiz\quiz_settings::create($quiz->id, $student->id);
+            $attempt = quiz_prepare_and_start_new_attempt($quizobj, 1, null);
+            $service->consume_for_attempt($attempt->id);
+            $this->assertSame(release_request::STATE_CONSUMED, $service->get($request->id)->state);
+            $rule = new \quizaccess_presencial($quizobj, time());
+            $this->assertFalse($rule->is_preflight_check_required($attempt->id));
+            $this->assertEquals($attempt->id, $service->start_authorized_attempt($request->id)->id);
+        } finally {
+            \quizaccess_presencial\local\attempt_start_guard::release($request->id);
+        }
+    }
+
+    /**
+     * An expired pending request cannot be revived by a later grant.
+     */
+    public function test_grant_does_not_revive_expired_pending_request(): void {
+        $this->resetAfterTest();
+        $clock = $this->mock_clock_with_frozen(1_800_000_000);
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $service = new release_request_service();
+        $pending = $service->ensure_pending($quiz->id, $student->id, 1);
+        $clock->bump(900);
+        $grant = preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id];
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($pending->id)->state);
+        $next = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->assertNotSame($pending->id, $next->id);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $next->state);
+        $this->assertEquals($grant->id, $next->preauthorizationid);
+    }
+
+    /**
+     * A current replacement grant issues a fresh authorization after revocation.
+     */
+    public function test_next_click_uses_current_grant_after_revocation(): void {
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $first = preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id];
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        preauthorization_manager::revoke($quiz->id, $first->id, $teacher->id);
+        $current = preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id];
+        $this->setUser($student);
+        $next = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->assertNotSame($request->id, $next->id);
+        $this->assertNotEquals($first->id, $current->id);
+        $this->assertEquals($current->id, $next->preauthorizationid);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $next->state);
+        $this->assertSame(release_request::STATE_EXPIRED, $service->get($request->id)->state);
+        $this->assertNotNull($service->start_authorized_attempt($next->id));
+    }
+
+    /**
+     * Grant-time authorization respects effective dates, including a pending wait before opening.
+     *
+     * @dataProvider grant_availability_provider
+     * @param bool $open Whether the student's effective availability includes now.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('grant_availability_provider')]
+    public function test_grant_respects_pending_students_effective_availability(bool $open): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->mock_clock_with_frozen(1_800_000_000);
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $DB->set_field('quiz', 'timeopen', 1_800_000_060, ['id' => $quiz->id]);
+        $DB->insert_record('quiz_overrides', [
+            'quiz' => $quiz->id, 'userid' => $student->id,
+            'timeopen' => $open ? 1_799_999_900 : 1_800_000_060, 'timeclose' => 1_800_000_120,
+        ]);
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
+        $status = $service->get($request->id);
+        $this->assertSame($open ? release_request::STATE_AUTHORIZED : release_request::STATE_PENDING, $status->state);
+        $this->assertSame(1_800_000_120, $status->expiresat);
+    }
+
+    /**
+     * Supply current and future effective availability.
+     *
+     * @return array Availability scenarios.
+     */
+    public static function grant_availability_provider(): array {
+        return [[true], [false]];
+    }
+
+    /**
+     * Grant or revocation rollback restores both the grant and its request.
+     *
+     * @dataProvider preauthorization_operation_provider
+     * @param bool $revoke Whether to roll back revocation instead of granting.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('preauthorization_operation_provider')]
+    public function test_management_and_request_transition_share_transaction(bool $revoke): void {
+        global $DB;
+
+        $this->resetAfterTest();
+        $this->preventResetByRollback();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $grant = $revoke
+            ? preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id)[$student->id] : null;
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $transaction = $DB->start_delegated_transaction();
+        if ($revoke) {
+            preauthorization_manager::revoke($quiz->id, $grant->id, $teacher->id);
+        } else {
+            preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
+        }
+        $this->assertSame(
+            $revoke ? release_request::STATE_EXPIRED : release_request::STATE_AUTHORIZED,
+            $service->get($request->id)->state,
+        );
+        $failure = new \moodle_exception('invalidrequest');
+        try {
+            $transaction->rollback($failure);
+        } catch (\moodle_exception $exception) {
+            $this->assertSame($failure, $exception);
+        }
+        $this->assertSame($request->state, $service->get($request->id)->state);
+        $this->assertEquals($grant, preauthorization_manager::find_for_student($quiz->id, $student->id));
+    }
+
+    /**
+     * Supply grant and revocation transitions.
+     *
+     * @return array Management operations.
+     */
+    public static function preauthorization_operation_provider(): array {
+        return [[false], [true]];
+    }
+
+    /**
      * Preauthorization creates one grant per attempt and keeps native resumption intact.
      */
     public function test_multiple_attempts_and_resumption(): void {

@@ -299,9 +299,30 @@ estudante, incluindo exceções individuais e de grupo. A autorização de cada
 tentativa respeita a validade administrativa e termina, no máximo, no fechamento
 efetivo. A Pré-autorização acompanha adiamentos, prorrogações e reaberturas;
 desabilitar a Liberação Presencial suspende seu efeito e reabilitá-la o recupera.
-Após revogar, novas Solicitações seguem o fluxo presencial. As transições
-imediatas de Solicitações existentes são tratadas na issue #64; o isolamento da
-Fila operacional está na issue #63 e a concessão a grupos, na issue #65.
+Ao conceder uma Pré-autorização, Solicitações pendentes e ainda válidas passam a
+autorizadas imediatamente, respeitando a Disponibilidade efetiva do estudante. A
+página de espera mostra **Iniciar tentativa** na próxima consulta automática.
+Solicitações rejeitadas preservam a decisão; o próximo clique do estudante cria
+outra Solicitação, já autorizada. Repetir a concessão não renova o prazo de uma
+autorização existente.
+
+Ao revogar, as Autorizações de tentativa ainda não reclamadas geradas por aquela
+Pré-autorização expiram imediatamente, com evento de expiração. Uma criação já
+reclamada termina normalmente e consome sua autorização; tentativas já criadas
+continuam retomáveis. O próximo clique considera as Pré-autorizações vigentes ou
+retorna à espera presencial. Essas operações usam o mesmo bloqueio transacional
+do Questionário que as decisões presenciais e a criação de tentativas, com nova
+verificação de `mod/quiz:manage` depois da espera. Uma decisão presencial não pode
+substituir uma autorização de origem Pré-autorização.
+
+PHPUnit cobre a atualização da espera pela API de consulta, rejeições, expiração,
+retomada, Disponibilidade efetiva e rollback das alterações. Os
+testes concorrentes usam processos e conexões PostgreSQL independentes, observam
+a espera real pelo bloqueio e verificam ambas as ordens de confirmação entre
+revogação e criação da tentativa e entre concessão e decisão presencial. Também
+verificam concessão e revogação com retirada da permissão durante a espera. Os
+demais casos executam também em MariaDB. O isolamento da Fila operacional está na
+issue #63 e a concessão a grupos, na issue #65.
 
 Concessão e revogação geram eventos Moodle com o Professor e o estudante. Os
 eventos de Solicitação registram a origem e a Pré-autorização usada, sem motivo.

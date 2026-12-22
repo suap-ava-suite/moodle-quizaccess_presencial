@@ -68,6 +68,7 @@ final class preauthorization_manager {
                     $grant->id = $DB->insert_record('quizaccess_presencial_preauth', $grant);
                     self::trigger_event($grant, $actorid, false);
                 }
+                (new release_request_service())->authorize_pending_for_student($quizid, $userid);
                 $result[$userid] = $grant;
             }
             return $result;
@@ -106,6 +107,7 @@ final class preauthorization_manager {
             $grant->timemodified = $grant->timerevoked;
             $grant->revokedby = $actorid;
             $DB->update_record('quizaccess_presencial_preauth', $grant);
+            (new release_request_service())->expire_for_preauthorization($quizid, $id);
             self::trigger_event($grant, $actorid, true);
             return true;
         });

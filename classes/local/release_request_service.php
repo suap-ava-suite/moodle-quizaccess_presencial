@@ -184,6 +184,56 @@ final class release_request_service {
     }
 
     /**
+     * Apply a current preauthorization to existing pending requests without a student click.
+     *
+     * Rejected decisions and existing in-person authorizations remain unchanged.
+     *
+     * @param int $quizid Quiz id.
+     * @param int $userid Student id.
+     */
+    public function authorize_pending_for_student(int $quizid, int $userid): void {
+        global $DB;
+
+        quiz_lock::execute($quizid, function () use ($quizid, $userid, $DB): void {
+            $configuration = quiz_availability::for_student($quizid, $userid);
+            if (!quiz_availability::is_active($configuration, $this->clock->time())) {
+                return;
+            }
+            $records = $DB->get_records('quizaccess_presencial_req', [
+                'quizid' => $quizid, 'userid' => $userid, 'active' => 1, 'state' => release_request::STATE_PENDING,
+            ]);
+            foreach ($records as $record) {
+                // Expired requests must not gain a new authorization lifetime.
+                if ($this->read_status((int) $record->id, $userid)->state === release_request::STATE_PENDING) {
+                    $this->ensure_pending($quizid, $userid, (int) $record->attemptnumber);
+                }
+            }
+        });
+    }
+
+    /**
+     * Expire only unused authorizations issued by the revoked preauthorization.
+     *
+     * Claimed starts finish through Moodle's normal creation and consumption path.
+     *
+     * @param int $quizid Quiz id.
+     * @param int $preauthorizationid Revoked preauthorization id.
+     */
+    public function expire_for_preauthorization(int $quizid, int $preauthorizationid): void {
+        global $DB;
+
+        quiz_lock::execute($quizid, function () use ($quizid, $preauthorizationid, $DB): void {
+            $records = $DB->get_records('quizaccess_presencial_req', [
+                'quizid' => $quizid, 'preauthorizationid' => $preauthorizationid,
+                'active' => 1, 'state' => release_request::STATE_AUTHORIZED,
+            ], '', 'id');
+            foreach ($records as $record) {
+                $this->expire_one((int) $record->id, true);
+            }
+        });
+    }
+
+    /**
      * Return an owned request, expiring it synchronously if its deadline passed.
      *
      * @param int $requestid Request id.
@@ -308,7 +358,8 @@ final class release_request_service {
                     : new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
             if (
-                empty($record->active) || !in_array($record->state, release_request::revisable_states(), true)
+                empty($record->active) || !empty($record->preauthorizationid) ||
+                    !in_array($record->state, release_request::revisable_states(), true)
             ) {
                 return new \moodle_exception('requestnotrevisable', 'quizaccess_presencial');
             }
