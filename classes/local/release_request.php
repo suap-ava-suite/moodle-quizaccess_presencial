@@ -64,6 +64,15 @@ final class release_request {
         return [self::STATE_PENDING, self::STATE_AUTHORIZED, self::STATE_REJECTED];
     }
 
+    /**
+     * Whether the waiting page should offer in-person QR authorization.
+     *
+     * @return bool
+     */
+    public function should_show_qr(): bool {
+        return $this->preauthorizationid === null && in_array($this->state, self::revisable_states(), true);
+    }
+
     /** @var int */
     public int $id;
     /** @var int */

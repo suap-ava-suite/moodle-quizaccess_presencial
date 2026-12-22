@@ -16,6 +16,9 @@
 
 namespace quizaccess_presencial;
 
+use quizaccess_presencial\local\applications;
+use quizaccess_presencial\local\delegation_manager;
+use quizaccess_presencial\local\operational_queue;
 use quizaccess_presencial\local\preauthorization_manager;
 use quizaccess_presencial\local\release_request;
 use quizaccess_presencial\local\release_request_service;
@@ -37,6 +40,102 @@ require_once($CFG->dirroot . '/mod/quiz/accessrule/presencial/rule.php');
  * @covers \quizaccess_presencial\local\release_request_service
  */
 final class preauthorization_test extends \advanced_testcase {
+    /**
+     * Conversion invalidates an outstanding QR code and prevents issuing a replacement.
+     */
+    public function test_qr_isolation_after_pending_request_conversion(): void {
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
+        $service = new release_request_service();
+        $this->setUser($student);
+        $pending = $service->ensure_pending($quiz->id, $student->id, 1);
+        $token = local\qr_authorization::issue($pending->id);
+        $this->setUser($teacher);
+        preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
+        $this->setUser($student);
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->assertSame($pending->id, $request->id);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $request->state);
+        $this->setUser($applicator);
+        $sink = $this->redirectEvents();
+        try {
+            local\qr_authorization::authorize($request->id, $token);
+            $this->fail('The old QR code must be refused.');
+        } catch (\moodle_exception $exception) {
+            $this->assertSame('qrinvalid', $exception->errorcode);
+        }
+        $this->assertEquals($request, $service->get($request->id));
+        $this->assertEmpty(array_filter($sink->get_events(), static fn($event) =>
+            $event instanceof event\request_authorized || $event instanceof event\qr_authorized));
+        $this->setUser($student);
+        $this->expectException(\moodle_exception::class);
+        $this->expectExceptionMessage(get_string('requestnotrevisable', 'quizaccess_presencial'));
+        local\qr_authorization::issue($request->id);
+    }
+
+    /**
+     * Neither the queue nor AJAX may replace a teacher's preauthorization.
+     */
+    public function test_decision_isolation(): void {
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
+        preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $sink = $this->redirectEvents();
+        foreach ([$applicator, $teacher] as $actor) {
+            $this->setUser($actor);
+            foreach (
+                [
+                    fn() => $service->authorize($request->id),
+                    fn() => $service->reject($request->id, 'Rejected'),
+                    fn() => external\authorize_request::execute($request->id),
+                ] as $decide
+            ) {
+                try {
+                    $decide();
+                    $this->fail('Expected a non-revisable request.');
+                } catch (\moodle_exception $exception) {
+                    $this->assertSame('requestnotrevisable', $exception->errorcode);
+                }
+                $this->assertEquals($request, $service->get($request->id));
+            }
+        }
+        $this->assertEmpty(array_filter($sink->get_events(), static fn($event) =>
+            $event instanceof event\request_authorized || $event instanceof event\request_rejected));
+    }
+
+    /**
+     * An individual extension must not expose a preauthorized student after general closing.
+     */
+    public function test_queue_isolation_during_and_after_general_availability(): void {
+        global $DB;
+        $this->resetAfterTest();
+        [$quiz, $student, $teacher] = $this->create_quiz();
+        $applicator = $this->create_delegated_applicator($quiz->id, $teacher->id);
+        preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
+        $now = time();
+        $clock = $this->mock_clock_with_frozen($now);
+        $DB->set_field('quiz', 'timeclose', $now + 60, ['id' => $quiz->id]);
+        self::getDataGenerator()->get_plugin_generator('mod_quiz')->create_override([
+            'quiz' => $quiz->id, 'userid' => $student->id, 'timeclose' => $now + 600,
+        ]);
+        $service = new release_request_service();
+        $request = $service->ensure_pending($quiz->id, $student->id, 1);
+        $this->assertSame(release_request::STATE_AUTHORIZED, $request->state);
+        foreach ([$teacher, $applicator] as $actor) {
+            $this->setUser($actor);
+            $this->assertSame(0, operational_queue::get_page($quiz->cmid)['total']);
+        }
+        $this->assertSame(0, applications::get_page()['items'][0]['pendingcount']);
+        $clock->bump(61);
+        $this->assertTrue($service->is_authorized($quiz->id, $student->id, 1));
+        $this->assertSame(0, applications::get_page()['total']);
+        $this->assertFalse(applications::has_delegations());
+    }
+
     /**
      * Granting twice is idempotent; granting after revocation preserves the previous grant.
      */
@@ -404,6 +503,19 @@ final class preauthorization_test extends \advanced_testcase {
         preauthorization_manager::grant_users($quiz->id, [$student->id], $teacher->id);
         quiz_delete_instance($quiz->id);
         $this->assertNull(preauthorization_manager::find_for_student($quiz->id, $student->id));
+    }
+
+    /**
+     * Delegate the quiz to a user without course enrolment.
+     *
+     * @param int $quizid Quiz receiving the delegation.
+     * @param int $teacherid Manager granting the delegation.
+     * @return \stdClass Delegated user.
+     */
+    private function create_delegated_applicator(int $quizid, int $teacherid): \stdClass {
+        $applicator = self::getDataGenerator()->create_user();
+        delegation_manager::include_users($quizid, [$applicator->id], $teacherid);
+        return $applicator;
     }
 
     /**

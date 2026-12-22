@@ -47,11 +47,11 @@ export const init = (requestId) => {
 
     const qrRegion = document.querySelector('[data-region="request-qr"]');
     const qrImage = document.querySelector('[data-region="request-qr-image"]');
-    const canIssueQr = () => ['pending', 'authorized', 'rejected'].includes(renderedState);
+    let showQr = Boolean(qrRegion && qrImage);
     let qrTimer;
     let qrGeneration = 0;
     const refreshQr = () => {
-        if (!qrRegion || !qrImage || !canIssueQr()) {
+        if (!showQr) {
             return;
         }
         const startedAt = Date.now();
@@ -62,14 +62,14 @@ export const init = (requestId) => {
             args: {requestid: requestId},
         }])[0].then((result) => {
             // A late QR response must not revive an expired or starting request.
-            if (canIssueQr() && generation === qrGeneration) {
+            if (showQr && generation === qrGeneration) {
                 qrImage.src = result.image;
                 qrRegion.hidden = false;
                 qrTimer = window.setTimeout(refreshQr, Math.max(0, 60000 - (Date.now() - startedAt)));
             }
             return result;
         }).catch(() => {
-            if (canIssueQr() && generation === qrGeneration) {
+            if (showQr && generation === qrGeneration) {
                 qrRegion.hidden = true;
                 qrTimer = window.setTimeout(refreshQr, 5000);
             }
@@ -77,6 +77,13 @@ export const init = (requestId) => {
     };
 
     const applyStatus = (result) => {
+        // A preauthorization can replace an in-person decision without changing the state.
+        if (showQr && !result.showqr) {
+            showQr = false;
+            window.clearTimeout(qrTimer);
+            qrGeneration++;
+            qrRegion.hidden = true;
+        }
         const reason = normalizeReason(result.rejectionreason);
         if (result.state === renderedState && reason === renderedReason) {
             return;
@@ -86,7 +93,6 @@ export const init = (requestId) => {
         const pending = ['pending', 'starting'].includes(result.state);
         const losesFocus = (!authorized && startForm.contains(activeElement)) ||
             (authorized && returnRegion.contains(activeElement));
-        const hadQr = canIssueQr();
 
         messageRegion.textContent = messages[result.state];
         reasonRegion.textContent = result.state === 'rejected' ? result.rejectionreason : '';
@@ -101,16 +107,6 @@ export const init = (requestId) => {
         renderedReason = reason;
         container.dataset.state = renderedState;
         container.dataset.rejectionReason = result.rejectionreason;
-
-        if (!canIssueQr()) {
-            window.clearTimeout(qrTimer);
-            qrGeneration++;
-            if (qrRegion) {
-                qrRegion.hidden = true;
-            }
-        } else if (!hadQr) {
-            refreshQr();
-        }
 
         // Announce through focus or the live region, avoiding two announcements of the same change.
         if (losesFocus) {

@@ -300,6 +300,9 @@ final class release_request_service {
             if (!$delegated && !$this->can_manage_quiz($context)) {
                 return new \required_capability_exception($context, 'mod/quiz:manage', 'nopermissions', '');
             }
+            if (!empty($record->preauthorizationid)) {
+                return new \moodle_exception('requestnotrevisable', 'quizaccess_presencial');
+            }
             $configuration = quiz_availability::for_student($existing->quizid, (int) $record->userid, $configuration);
             if (!quiz_availability::is_active($configuration, $now)) {
                 $this->expire_one($requestid, true);

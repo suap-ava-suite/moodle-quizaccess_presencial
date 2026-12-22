@@ -57,7 +57,12 @@ class read_request_status extends external_api {
         self::validate_context($context);
         require_capability('mod/quiz:attempt', $context);
         $request = $service->read_status($params['requestid'], (int) $USER->id);
-        return ['state' => $request->state, 'expiresat' => $request->expiresat, 'rejectionreason' => $request->rejectionreason];
+        return [
+            'state' => $request->state,
+            'expiresat' => $request->expiresat,
+            'rejectionreason' => $request->rejectionreason,
+            'showqr' => $request->should_show_qr(),
+        ];
     }
 
     /**
@@ -67,6 +72,7 @@ class read_request_status extends external_api {
      */
     public static function execute_returns(): external_single_structure {
         return new external_single_structure([
+            'showqr' => new external_value(PARAM_BOOL, 'Whether to offer QR authorization'),
             'state' => new external_value(PARAM_ALPHANUMEXT, 'Current release request state'),
             'rejectionreason' => new external_value(PARAM_RAW, 'Complete plain-text rejection explanation'),
             'expiresat' => new external_value(PARAM_INT, 'Absolute expiry timestamp'),
