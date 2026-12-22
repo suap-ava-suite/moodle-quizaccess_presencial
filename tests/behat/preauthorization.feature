@@ -138,7 +138,7 @@ Feature: Preauthorize individual students to start quiz attempts
     When I log out
     And I log in as "applicator1"
     And I follow "My applications" in the user menu
-    And I click on "Open application" "link" in the "Password quiz" "table_row"
+    And I click on "Open panel" "link" in the "Password quiz" "table_row"
     Then I should see "There are no actionable requests."
     And I should not see "Student One"
     When I log out
